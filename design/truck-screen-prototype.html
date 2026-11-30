@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dispatch Diary — Truck Screen Prototype</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #141924;
+    --sunk: #1b2230;
+    --raised: #1e2737;
+    --border: #2a3548;
+    --text: #e8edf5;
+    --muted: #8b97ab;
+    --green: #34d399;
+    --green-strong: #10b981;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --cyan: #22d3ee;
+    --blue: #5c8cff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #05070c;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex; justify-content: center;
+    padding: 24px 8px;
+    color: var(--text);
+  }
+  .phone {
+    width: 100%; max-width: 420px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,.6);
+  }
+  /* ── App bar ── */
+  .appbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .appbar .back { font-size: 20px; color: var(--muted); cursor: pointer; }
+  .appbar .titles { flex: 1; cursor: pointer; }
+  .appbar .titles .trip { font-weight: 800; font-size: 16px; letter-spacing: .4px; }
+  .appbar .titles .sub { font-size: 11px; color: var(--muted); }
+  .appbar .edit-ico { color: var(--muted); font-size: 14px; }
+  /* ── Cards ── */
+  .pad { padding: 12px 14px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin: 10px 14px;
+    padding: 12px;
+  }
+  .card-label {
+    font-size: 10px; font-weight: 800; letter-spacing: 1.4px;
+    color: var(--muted); margin-bottom: 8px;
+  }
+  /* ── Truck total ── */
+  .total-card { background: rgba(92,140,255,.10); border-color: rgba(92,140,255,.4); }
+  .total-row { display: flex; align-items: flex-end; }
+  .total-row .big {
+    font-family: 'Consolas', monospace; font-size: 40px; font-weight: 800; line-height: 1;
+  }
+  .total-row .of { margin: 0 0 5px 6px; color: var(--muted); font-size: 13px; font-weight: 700; }
+  .total-row .left { margin-left: auto; margin-bottom: 5px; color: var(--blue); font-weight: 900; font-size: 15px; }
+  .bar { height: 7px; background: var(--sunk); border-radius: 5px; margin-top: 10px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--blue); border-radius: 5px; transition: width .3s; }
+  .total-card.done { background: rgba(52,211,153,.10); border-color: rgba(52,211,153,.4); }
+  .total-card.done .left, .total-card.done .bar > div { color: var(--green); background: var(--green); }
+  /* ── Stage rows ── */
+  .stage-row {
+    background: var(--sunk); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px; margin-bottom: 8px;
+  }
+  .type-chips { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tchip {
+    font-size: 11px; font-weight: 800; letter-spacing: .6px;
+    padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    color: var(--muted); background: var(--raised); border: 1px solid var(--border);
+  }
+  .tchip.sel { color: var(--cyan); background: rgba(34,211,238,.12); border-color: rgba(34,211,238,.6); }
+  .digits {
+    display: flex; align-items: center; gap: 6px;
+    font-family: Consolas, monospace; font-size: 15px;
+  }
+  .digits .prefix { color: var(--muted); font-weight: 800; }
+  .digits input {
+    flex: 1; background: transparent; border: none; outline: none;
+    color: var(--text); font-family: Consolas, monospace; font-size: 15px; font-weight: 700; letter-spacing: 1px;
+  }
+  .row-del { color: var(--muted); cursor: pointer; font-size: 16px; }
+  .linkbtn {
+    background: none; border: none; color: var(--muted);
+    font-weight: 800; font-size: 12px; cursor: pointer; padding: 6px 2px;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .chip {
+    display: inline-block; font-size: 11px; font-weight: 800;
+    padding: 4px 9px; border-radius: 8px; margin: 0 5px 5px 0;
+  }
+  .chip.ok { color: var(--green); background: rgba(52,211,153,.12); border: 1px solid rgba(52,211,153,.45); }
+  .chip.err { color: var(--red); background: rgba(248,113,113,.12); border: 1px solid rgba(248,113,113,.45); }
+  .chip.recent { color: var(--text); background: var(--sunk); border: 1px solid var(--border); cursor: pointer; font-family: Consolas, monospace; }
+  .stage-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .primary {
+    background: var(--blue); color: #fff; border: none; border-radius: 10px;
+    font-weight: 800; font-size: 13px; padding: 9px 16px; cursor: pointer; letter-spacing: .4px;
+  }
+  /* ── Cash ── */
+  .cash {
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
+    border-radius: 14px; margin: 10px 14px; padding: 12px 14px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-weight: 800; font-size: 13px; color: var(--muted);
+  }
+  .cash.armed { color: var(--amber); border-color: rgba(251,191,36,.7); border-width: 2px; background: rgba(251,191,36,.08); }
+  /* ── Scan card ── */
+  .scan {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; margin: 10px 14px; padding: 12px 14px;
+  }
+  .scan.armed { border-color: rgba(52,211,153,.5); }
+  .nfc-ico {
+    width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; background: rgba(248,113,113,.12); color: var(--red);
+  }
+  .scan.armed .nfc-ico { background: rgba(52,211,153,.14); color: var(--green); }
+  .scan .info { flex: 1; }
+  .scan .info .t { font-weight: 900; font-size: 14px; letter-spacing: 1px; }
+  .scan .info .s { font-size: 11px; color: var(--muted); }
+  .scan.armed .info .s { color: var(--green); }
+  .arm-btn {
+    background: none; border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; font-weight: 800; font-size: 12px; padding: 7px 12px; cursor: pointer;
+  }
+  .slip-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .slip-row input {
+    flex: 1; background: var(--sunk); border: 1px solid var(--border); border-radius: 9px;
+    color: var(--text); font-family: Consolas, monospace; font-weight: 700; letter-spacing: 1px;
+    padding: 9px 12px; outline: none;
+  }
+  .reg-warn {
+    margin: 0 14px 10px; padding: 9px 12px; border-radius: 10px;
+    background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.5);
+    color: var(--amber); font-size: 12px; font-weight: 800;
+    display: flex; align-items: center; gap: 8px;
+  }
+  /* ── Banner ── */
+  .banner {
+    margin: 10px 14px; padding: 11px 13px; border-radius: 12px;
+    font-weight: 800; font-size: 13px; display: none;
+    align-items: center; gap: 10px; cursor: pointer;
+  }
+  .banner.err { display: flex; color: var(--red); background: rgba(248,113,113,.14); border: 1px solid rgba(248,113,113,.5); }
+  .banner.ok { display: flex; color: var(--green); background: rgba(52,211,153,.14); border: 1px solid rgba(52,211,153,.5); }
+  /* ── Document accordion ── */
+  .section {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; margin: 8px 14px; overflow: hidden;
+  }
+  .sec-head {
+    display: flex; align-items: center; gap: 10px; padding: 11px 13px; cursor: pointer;
+  }
+  .sec-bar { width: 8px; height: 34px; border-radius: 4px; background: var(--green); }
+  .sec-head.ibt .sec-bar { background: var(--cyan); }
+  .sec-titles { flex: 1; }
+  .sec-titles .docno { font-weight: 900; font-size: 15px; }
+  .sec-titles .cust { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .sec-count { font-family: Consolas, monospace; font-weight: 900; font-size: 13px; color: var(--green); }
+  .sec-head.ibt .sec-count { color: var(--cyan); }
+  .chev { color: var(--muted); transition: transform .2s; }
+  .section.open .chev { transform: rotate(180deg); }
+  .sec-body { display: none; border-top: 1px solid var(--border); padding: 10px; }
+  .section.open .sec-body { display: block; }
+  .search {
+    width: 100%; background: var(--sunk); border: 1px solid var(--border); border-radius: 9px;
+    color: var(--text); padding: 8px 10px; outline: none; margin-bottom: 10px; font-size: 13px;
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .block {
+    background: var(--raised); border: 1px solid var(--border);
+    border-radius: 13px; padding: 11px; cursor: pointer; user-select: none;
+  }
+  .block.loaded { background: rgba(52,211,153,.13); border-color: rgba(52,211,153,.55); }
+  .block .row1 { display: flex; justify-content: space-between; align-items: center; }
+  .block .slip { font-family: Consolas, monospace; font-weight: 900; font-size: 16px; letter-spacing: 1px; }
+  .d-badge {
+    background: var(--red); color: #fff; font-weight: 900; font-size: 12px;
+    padding: 2px 7px; border-radius: 6px;
+  }
+  .block .mp { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .block .ser { font-family: Consolas, monospace; font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .block.loaded .slip { color: var(--green-strong); }
+  .hint { font-size: 10px; color: var(--muted); margin-top: 8px; text-align: center; }
+  .line-row { display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+  .line-row:last-child { border-bottom: none; }
+  .line-desc { flex: 1; font-size: 12.5px; font-weight: 700; }
+  .line-rcs { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); }
+  .line-count { font-family: Consolas, monospace; font-weight: 900; font-size: 12.5px; color: var(--cyan); }
+  .line-bar { height: 5px; background: var(--sunk); border-radius: 4px; margin-top: 5px; overflow: hidden; }
+  .line-bar > div { height: 100%; background: var(--cyan); }
+  .remove-doc {
+    display: block; margin: 6px 0 0 auto; background: none; border: none;
+    color: var(--red); font-weight: 800; font-size: 11px; cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .empty { text-align: center; color: var(--muted); font-size: 13px; padding: 34px 20px; }
+  /* ── Modals ── */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.65);
+    display: none; align-items: flex-end; justify-content: center; z-index: 50;
+  }
+  .overlay.show { display: flex; }
+  .sheet {
+    width: 100%; max-width: 420px; background: var(--raised);
+    border-top: 1px solid var(--border); border-radius: 22px 22px 0 0;
+    padding: 16px 18px 24px; animation: up .18s ease-out;
+  }
+  @keyframes up { from { transform: translateY(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+  .sheet h3 { font-size: 12px; font-weight: 800; letter-spacing: 1.2px; color: var(--muted); margin-bottom: 12px; }
+  .sheet label { display: block; font-size: 11px; color: var(--muted); margin: 10px 0 4px; }
+  .sheet input {
+    width: 100%; background: var(--sunk); border: 1px solid var(--border); border-radius: 10px;
+    color: var(--text); padding: 10px 12px; outline: none; font-size: 14px;
+  }
+  .sheet .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .btn {
+    border: none; border-radius: 10px; font-weight: 800; font-size: 13px;
+    padding: 10px 18px; cursor: pointer;
+  }
+  .btn.ghost { background: var(--sunk); color: var(--muted); }
+  .btn.danger { background: var(--red); color: #fff; }
+  .btn.warn { background: var(--amber); color: #111; }
+  .btn.primary { background: var(--blue); color: #fff; }
+  .dialog-body { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .dialog-body b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <!-- App bar -->
+  <div class="appbar">
+    <span class="back">←</span>
+    <div class="titles" onclick="openModal('truckModal')">
+      <div class="trip">NLS</div>
+      <div class="sub" id="headerSub">HW72JS · RICHMORE · <span id="hdrOp">Theolus</span></div>
+    </div>
+    <span class="edit-ico" onclick="openModal('truckModal')">✎</span>
+  </div>
+
+  <!-- Truck total -->
+  <div class="card total-card" id="totalCard">
+    <div class="card-label">TRUCK TOTAL</div>
+    <div class="total-row">
+      <span class="big" id="totalLoaded">2</span>
+      <span class="of" id="totalOf">/ 12 loaded</span>
+      <span class="left" id="totalLeft">10 LEFT</span>
+    </div>
+    <div class="bar"><div id="totalBar" style="width:16.7%"></div></div>
+  </div>
+
+  <!-- Stage documents -->
+  <div class="card">
+    <div class="card-label">STAGE DOCUMENTS</div>
+    <div id="stageRows"></div>
+    <button class="linkbtn" onclick="addRow()">＋ ADD DOCUMENT</button>
+    <div id="recentChips" style="margin-top:6px"></div>
+    <div id="resultChips" style="margin-top:6px"></div>
+    <div class="stage-foot">
+      <span id="stageHint" style="font-size:11px;color:var(--muted)">Pick the type, type the digits</span>
+      <button class="primary" onclick="stageAll()">STAGE ALL</button>
+    </div>
+  </div>
+
+  <!-- Cash toggle -->
+  <div class="cash" id="cashCard" onclick="toggleCash()">
+    <span style="font-size:18px">💰</span>
+    <span id="cashLabel">CASH — tap to arm (accept-anything, rides the IBT)</span>
+  </div>
+
+  <!-- REG warning -->
+  <div class="reg-warn" id="regWarn" style="display:none">⚠ No REG set — tap the header to edit it before scanning</div>
+
+  <!-- Scan card -->
+  <div class="scan" id="scanCard">
+    <div class="nfc-ico">📡</div>
+    <div class="info">
+      <div class="t">SCAN</div>
+      <div class="s" id="scanSub">Scanner off</div>
+    </div>
+    <button class="arm-btn" id="armBtn" onclick="toggleArm()">Arm</button>
+  </div>
+  <div class="slip-row" style="margin:-4px 14px 0">
+    <input id="slipInput" placeholder="TYPE SLIP NUMBER — NO TAG?" onkeydown="if(event.key==='Enter')manualScan()">
+    <button class="primary" onclick="manualScan()">SCAN</button>
+  </div>
+
+  <!-- Banner -->
+  <div class="banner err" id="bannerErr" onclick="this.style.display='none'">⚠ <span id="bannerErrText"></span></div>
+  <div class="banner ok" id="bannerOk" onclick="this.style.display='none'">✔ <span id="bannerOkText"></span></div>
+
+  <!-- Document sections -->
+  <div id="sections"></div>
+
+  <div class="empty" id="emptyState" style="display:none">
+    No documents staged.<br>Pick a type and add the digits above.
+  </div>
+  <div class="hint" style="padding-bottom:24px">Long-press a tyre block to LOAD / OFFLOAD · Tap a document to expand</div>
+</div>
+
+<!-- Truck details modal -->
+<div class="overlay" id="truckModal">
+  <div class="sheet">
+    <h3>TRUCK DETAILS</h3>
+    <label>REG NUMBER</label><input id="tReg" value="HW72JS">
+    <label>DRIVER</label><input id="tDriver" value="RICHMORE">
+    <label>TRIP ID</label><input id="tTrip" value="NLS">
+    <label>TARGET (0 = none)</label><input id="tTarget" type="number" value="12">
+    <label>ENTRY TITLE</label><input id="tTitle" value="NLS">
+    <div class="actions">
+      <button class="btn ghost" onclick="closeModal('truckModal')">CANCEL</button>
+      <button class="btn primary" onclick="saveTruck()">SAVE</button>
+    </div>
+  </div>
+</div>
+
+<!-- Unload modal -->
+<div class="overlay" id="unloadModal">
+  <div class="sheet">
+    <h3>OFFLOAD?</h3>
+    <div class="dialog-body">
+      This tyre is already on this truck.<br><br>
+      <b id="unloadLabel">96962259 · DIBT0179154</b><br><br>
+      Offload it (remove from the truck) or keep scanning?
+    </div>
+    <div class="actions">
+      <button class="btn ghost" onclick="closeModal('unloadModal')">CONTINUE SCANNING</button>
+      <button class="btn warn" onclick="doUnload()">OFFLOAD</button>
+    </div>
+  </div>
+</div>
+
+<!-- Remove document modal -->
+<div class="overlay" id="removeModal">
+  <div class="sheet">
+    <h3>REMOVE DOCUMENT</h3>
+    <div class="dialog-body">Remove <b id="removeLabel">DIBT0179154</b> from this truck?</div>
+    <div class="actions">
+      <button class="btn ghost" onclick="closeModal('removeModal')">KEEP</button>
+      <button class="btn danger" onclick="doRemove()">REMOVE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Demo data (browsable mock — the real app hydrates from the backend) ──
+const STREAMS = ['INV','DIBT','IBT','AMS'];
+let docs = [
+  {
+    id: 'DIBT0179154', stream: 'DIBT', customer: 'EPS COURIERS SERVICES',
+    tyres: [
+      { slip: 96962259, serial: '2608E105', make: 'GOOD YEAR', pattern: 'M90L', size: '315/80R22.5', loaded: true },
+      { slip: 98962056, serial: '2608F001', make: 'BISON',     pattern: 'M38',  size: '315/80R22.5', loaded: false },
+      { slip: 98962062, serial: 'DUD - DAMAGE BELT', make: 'GOOD YEAR', pattern: 'MM1', size: '315/80R22.5', loaded: false, reject: true },
+      { slip: 98962067, serial: '2608G111', make: 'DOUBLE STAR', pattern: 'M38', size: '315/80R22.5', loaded: false },
+      { slip: 98962068, serial: '2608H222', make: 'BISON',     pattern: 'MM1',  size: '11R22.5',    loaded: false },
+    ],
+  },
+  {
+    id: 'INV2392908', stream: 'INV', customer: 'EPS COURIERS SERVICES',
+    tyres: [
+      { slip: 96975621, serial: '2608E105', make: 'GOOD YEAR', pattern: 'MM1', size: '315/80R22.5', loaded: true },
+      { slip: 96975622, serial: '2608E106', make: 'MICHELIN',  pattern: 'XZE2', size: '315/80R22.5', loaded: false },
+      { slip: 96975623, serial: '2608E107', make: 'OTHER',     pattern: 'M38',  size: '315/80R22.5', loaded: false },
+      { slip: 96975624, serial: '2608E108', make: 'DOUBLE STAR', pattern: 'M38', size: '315/80R22.5', loaded: false },
+    ],
+  },
+  {
+    id: 'IBT122773', stream: 'IBT', customer: null,
+    lines: [
+      { desc: '315/80R22.5 M90L STOCK RETREAD', rcs: 'RCS317', loaded: 4, total: 83 },
+      { desc: '315/80R22.5 RD2+ STOCK RINGTREAD', rcs: 'LLS039', loaded: 13, total: 13 },
+    ],
+  },
+];
+const recent = ['DIBT0179154', 'INV2392908', 'IBT122773'];
+let cashArmed = false, cashCount = 0, armed = false;
+let unloadTarget = null, removeTarget = null;
+
+// ── Rendering ──
+function tyreTotal() {
+  let loaded = 0, total = 0;
+  for (const d of docs) {
+    if (d.stream === 'IBT') {
+      for (const l of d.lines) { loaded += l.loaded; total += l.total; }
+    } else {
+      total += d.tyres.length;
+      loaded += d.tyres.filter(t => t.loaded).length;
+    }
+  }
+  loaded += cashCount;
+  return { loaded, total, left: Math.max(total - loaded, 0) };
+}
+function renderTotals() {
+  const { loaded, total, left } = tyreTotal();
+  document.getElementById('totalLoaded').textContent = loaded;
+  document.getElementById('totalOf').textContent = total > 0 ? `/ ${total} loaded` : 'loaded';
+  document.getElementById('totalLeft').textContent = total > 0 ? `${left} LEFT` : '';
+  document.getElementById('totalBar').style.width = total > 0 ? `${(loaded/total*100).toFixed(1)}%` : '0%';
+  document.getElementById('totalCard').classList.toggle('done', total > 0 && left === 0);
+}
+function renderRows() {
+  const box = document.getElementById('stageRows');
+  if (!box.dataset.rows) box.dataset.rows = '1';
+  const n = +box.dataset.rows;
+  box.innerHTML = '';
+  for (let i = 0; i < n; i++) {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <div class="type-chips">${STREAMS.map(s =>
+        `<span class="tchip" data-row="${i}" data-type="${s}" onclick="pickType(${i},'${s}')">${s}</span>`).join('')}</div>
+      <div class="digits">
+        <span class="prefix" id="prefix-${i}">INV</span>
+        <input id="digits-${i}" placeholder="digits only" inputmode="numeric">
+        ${n > 1 ? `<span class="row-del" onclick="delRow(${i})">✕</span>` : ''}
+      </div>`;
+    box.appendChild(row);
+  }
+}
+function pickType(i, t) {
+  document.querySelectorAll(`.tchip[data-row="${i}"]`).forEach(c => c.classList.toggle('sel', c.dataset.type === t));
+  document.getElementById(`prefix-${i}`).textContent = t;
+}
+function addRow() {
+  const box = document.getElementById('stageRows');
+  box.dataset.rows = +box.dataset.rows + 1;
+  renderRows();
+}
+function delRow(i) {
+  const box = document.getElementById('stageRows');
+  box.dataset.rows = +box.dataset.rows - 1;
+  renderRows();
+}
+function renderRecents() {
+  document.getElementById('recentChips').innerHTML = recent.map(r =>
+    `<span class="chip recent" onclick="stageOne('${r}')">⏱ ${r}</span>`).join('');
+}
+function stageOne(no) {
+  const doc = docs.find(d => d.id === no);
+  showOk(`Staged 1 document`);
+  if (!doc) return;
+  chips = [{ id: no, customer: doc.customer || '—' }];
+  renderResultChips();
+  renderSections();
+  renderTotals();
+}
+let chips = [];
+function stageAll() {
+  const box = document.getElementById('stageRows');
+  const out = [];
+  for (let i = 0; i < +box.dataset.rows; i++) {
+    const digits = document.getElementById(`digits-${i}`).value.trim();
+    if (!digits) continue;
+    const type = [...document.querySelectorAll(`.tchip[data-row="${i}"].sel`)][0]?.dataset.type || 'INV';
+    out.push({ id: `${type}${digits}`, type, customer: 'EPS COURIERS SERVICES' });
+  }
+  if (!out.length) { showErr('Nothing to stage'); return; }
+  chips = out;
+  renderResultChips();
+  showOk(`Staged ${out.length} document${out.length > 1 ? 's' : ''}`);
+}
+function renderResultChips() {
+  document.getElementById('resultChips').innerHTML = chips.map(c =>
+    `<span class="chip ${c.customer ? 'ok' : 'err'}">${c.id}${c.customer ? ' · ' + c.customer.slice(0, 16) : ' ?'}</span>`).join('');
+}
+function renderSections() {
+  const box = document.getElementById('sections');
+  box.innerHTML = '';
+  for (const d of docs) {
+    const isIbt = d.stream === 'IBT';
+    const loaded = isIbt ? d.lines.reduce((s,l)=>s+l.loaded,0) : d.tyres.filter(t=>t.loaded).length;
+    const total = isIbt ? d.lines.reduce((s,l)=>s+l.total,0) : d.tyres.length;
+    const sec = document.createElement('div');
+    sec.className = 'section' + (isIbt ? ' ibt' : '');
+    sec.innerHTML = `
+      <div class="sec-head" onclick="this.parentElement.classList.toggle('open')">
+        <div class="sec-bar"></div>
+        <div class="sec-titles">
+          <div class="docno">${d.id}</div>
+          <div class="cust">${d.customer || '—'}</div>
+        </div>
+        <div class="sec-count">${loaded}/${total}</div>
+        <span class="chev">▾</span>
+      </div>
+      <div class="sec-body">
+        ${isIbt ? ibtBody(d) : tyreBody(d)}
+        <button class="remove-doc" onclick="event.stopPropagation(); askRemove('${d.id}')">🗑 REMOVE DOCUMENT</button>
+      </div>`;
+    box.appendChild(sec);
+  }
+  document.getElementById('emptyState').style.display = docs.length ? 'none' : 'block';
+}
+function tyreBody(d) {
+  return `
+    <input class="search" placeholder="Search slip / serial…" oninput="filterBlocks(this, '${d.id}')">
+    <div class="grid" id="grid-${d.id}">
+      ${d.tyres.map(t => `
+        <div class="block ${t.loaded ? 'loaded' : ''}" onclick="blockTap('${d.id}', ${t.slip})">
+          <div class="row1">
+            <span class="slip">${t.slip}</span>
+            ${t.reject ? '<span class="d-badge">D</span>' : ''}
+          </div>
+          <div class="mp">${t.make} · ${t.pattern}</div>
+          <div class="ser">${t.serial}</div>
+        </div>`).join('')}
+    </div>`;
+}
+function ibtBody(d) {
+  return d.lines.map(l => `
+    <div class="line-row">
+      <div style="flex:1">
+        <div class="line-desc">${l.desc}</div>
+        <div class="line-rcs">${l.rcs} · capacity ${l.total}</div>
+        <div class="line-bar"><div style="width:${(l.loaded/l.total*100).toFixed(0)}%"></div></div>
+      </div>
+      <div class="line-count">${l.loaded}/${l.total}</div>
+    </div>`).join('');
+}
+function filterBlocks(input, docId) {
+  const q = input.value.toLowerCase();
+  document.querySelectorAll(`#grid-${docId} .block`).forEach(b => {
+    b.style.display = b.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+// ── Scan simulation (browsable flow) ──
+function blockTap(docId, slip) {
+  const d = docs.find(x => x.id === docId);
+  const t = d.tyres.find(x => x.slip === slip);
+  if (t.loaded) {
+    unloadTarget = { docId, slip };
+    document.getElementById('unloadLabel').textContent = `${t.slip} · ${docId}${t.reject ? ' · ON OTHER REG' : ''}`;
+    openModal('unloadModal');
+  } else {
+    t.loaded = true;
+    showOk(`LOADED — ${t.slip} · ${docId}`);
+    renderAll();
+  }
+}
+function doUnload() {
+  const { docId, slip } = unloadTarget;
+  const t = docs.find(x => x.id === docId).tyres.find(x => x.slip === slip);
+  t.loaded = false;
+  closeModal('unloadModal');
+  showOk(`OFFLOADED — ${docId}`);
+  renderAll();
+}
+function manualScan() {
+  const slip = +document.getElementById('slipInput').value.trim();
+  document.getElementById('slipInput').value = '';
+  if (!slip) { showErr('Enter a slip number'); return; }
+  let hit = false;
+  for (const d of docs) {
+    if (d.stream === 'IBT') continue;
+    const t = d.tyres.find(x => x.slip === slip);
+    if (t) {
+      hit = true;
+      if (t.loaded) { blockTap(d.id, slip); }
+      else { t.loaded = true; showOk(`LOADED — ${slip} · ${d.id}`); }
+      break;
+    }
+  }
+  if (!hit) {
+    if (cashArmed) { cashCount++; showOk(`LOADED — CASH · ${cashCount} today`); }
+    else { showErr('Not on this truck'); }
+  }
+  renderAll();
+}
+function toggleArm() {
+  armed = !armed;
+  document.getElementById('scanCard').classList.toggle('armed', armed);
+  document.getElementById('scanSub').textContent = armed ? 'WAITING FOR TAG — hold the tyre to the reader' : 'Scanner off';
+  document.getElementById('armBtn').textContent = armed ? 'Stop' : 'Arm';
+}
+function toggleCash() {
+  cashArmed = !cashArmed;
+  document.getElementById('cashCard').classList.toggle('armed', cashArmed);
+  document.getElementById('cashLabel').textContent = cashArmed
+    ? `CASH MODE ARMED · ${cashCount} today — tap to stop`
+    : 'CASH — tap to arm (accept-anything, rides the IBT)';
+}
+function askRemove(id) {
+  removeTarget = id;
+  document.getElementById('removeLabel').textContent = id;
+  openModal('removeModal');
+}
+function doRemove() {
+  docs = docs.filter(d => d.id !== removeTarget);
+  closeModal('removeModal');
+  showOk(`Removed ${removeTarget}`);
+  renderAll();
+}
+function saveTruck() {
+  const reg = document.getElementById('tReg').value.trim().toUpperCase();
+  document.getElementById('headerSub').innerHTML = `${reg} · ${document.getElementById('tDriver').value.trim()} · <span id="hdrOp">Theolus</span>`;
+  document.getElementById('regWarn').style.display = reg ? 'none' : 'flex';
+  closeModal('truckModal');
+  showOk(`Truck updated — ${reg}`);
+}
+// ── Banner helpers ──
+let okTimer = null;
+function showErr(msg) { document.getElementById('bannerErrText').textContent = msg; document.getElementById('bannerErr').style.display = 'flex'; }
+function showOk(msg) {
+  document.getElementById('bannerOkText').textContent = msg;
+  const b = document.getElementById('bannerOk');
+  b.style.display = 'flex';
+  clearTimeout(okTimer);
+  okTimer = setTimeout(() => b.style.display = 'none', 4000);
+}
+function openModal(id) { document.getElementById(id).classList.add('show'); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+function renderAll() { renderTotals(); renderSections(); }
+
+// ── Boot ──
+renderRows();
+pickType(0, 'INV');
+renderRecents();
+renderAll();
+</script>
+</body>
+</html>

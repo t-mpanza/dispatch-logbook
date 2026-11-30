@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-019 · 2026-11-30 · main agent · truck-screen HTML prototype (Sir Kiddow's review copy)
+- Did: full browsable HTML mockup of the truck screen per Sir Kiddow's corrections: accordion sections as the ORGANIZING principle (closed by default, open on tap); invoice/DIBT tyres as 2-col blocks showing slip/make/serial/pattern + loaded colouring + D badge; IBT as capacity lines (not tyres); type+digits CC/BCC staging with customer chips; truck total (loaded/expected/left + progress); scan card + manual slip entry + cash arm; persistent error banner / auto-dismiss success; modals for truck details, OFFLOAD, REMOVE DOCUMENT — full simulated flows (stage, scan, load/unload, cash, remove) with demo data.
+- Evidence: design/truck-screen-prototype.html (committed; JS syntax-checked).
+- Next: Sir Kiddow browses + corrects; then the Flutter implementation follows the corrected prototype.
+
 ### S-018 · 2026-11-30 · main agent · original-contract backend layer (RV1-RV9 rules v2)
 - Did (Sir Kiddow's merge directives): RULES v2 written to the tracker (§1b RV1-RV9) — operator from Settings only, truck-level auto-routing (NO switch dialogue), unload dialogue kept, per-stream commits, undoDispatchDelivery, getTruckLoad hydration, rejects==1/'REJECTS'. Implemented on the v4.0.0 baseline: DispatchApi.fetchTruckLoad (getTruckLoad verbatim query + TruckLoadManifest/TruckIbtLine parsers with loadedCount across all manifests); IbtScanApi stream-aware commit (commitMutationName: INV_V2/DIBT_V2/IBT_V2, AMS→inv, rejects→inv), slip_id in the payload, parseCommitResponse keyed per mutation, undoDispatchDelivery(slip_id).
 - Evidence: 237 default tests green (8 new in original_contract_test.dart); analyze clean.
