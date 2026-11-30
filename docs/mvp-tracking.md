@@ -25,6 +25,23 @@
 8. **Contradiction between this doc and the code** → flag it in §5, never silently pick a side.
 9. **Never implement from memory**: decisions are in §2, backend facts in the recon docs, and every claim must be test-backed (TDD — Sir Kiddow's standing order).
 
+## §1b RULES v2 — merged with the ORIGINAL scanner's contracts (Sir Kiddow, 2026-11-30)
+
+After the v4.0.0 baseline reset + the invoice-scanning recon, these
+rules supersede the 3.9.x line wherever they differ:
+
+| # | Rule |
+|---|---|
+| RV1 | **Operator = the configured despatcher (Settings). No badge gate, ever.** The original's 8-hex badge switching does not apply to us. |
+| RV2 | **The truck is the unit.** While a truck is active, a tyre on ANY of its documents scans silently under the right document — invoices, DIBTs, IBTs, rejects. NO "Switch Active Context?" dialogue, no per-document toggling. |
+| RV3 | **Cross-truck tyres never silently load.** A tyre on a different truck fails loud (or opens the unload window when already loaded — the offload-anywhere field rule). |
+| RV4 | **The unload/offload dialogue is KEPT** (yes/no confirm before reverting). |
+| RV5 | **Three type-specific commits** — createDispatchDeliveryINV_V2 / DIBT_V2 / IBT_V2, chosen by the document's stream. |
+| RV6 | **Offload = undoDispatchDelivery(slip_id)** (the original's real unload), falling back to `loaded: 0` on the commit where slip_id is unknown. |
+| RV7 | **getTruckLoad(registration) hydrates the truck** — manifests with `loaded` per slip for invoices/DIBTs AND IBT line tyres; pre-scanned tyres render scanned. |
+| RV8 | **Rejects** gate `reject_accepted == 1`, commit `document_no: "REJECTS"` via the INV mutation (original contract; resolves Q1). |
+| RV9 | Existing field rules stand: error banners persist, offload-anywhere, cash rides the attached IBT, duplicate-document refusal, slip numbers over UIDs, haptics/sounds binary. |
+
 ## §1 Vision
 
 One entry = one truck. The operator stages ALL the truck's documents at once
@@ -109,6 +126,11 @@ Format (append-only, newest at top):
 - Status flips: P1 PLANNED → IN PROGRESS
 - Next: what the following session starts with
 ```
+
+### S-018 · 2026-11-30 · main agent · original-contract backend layer (RV1-RV9 rules v2)
+- Did (Sir Kiddow's merge directives): RULES v2 written to the tracker (§1b RV1-RV9) — operator from Settings only, truck-level auto-routing (NO switch dialogue), unload dialogue kept, per-stream commits, undoDispatchDelivery, getTruckLoad hydration, rejects==1/'REJECTS'. Implemented on the v4.0.0 baseline: DispatchApi.fetchTruckLoad (getTruckLoad verbatim query + TruckLoadManifest/TruckIbtLine parsers with loadedCount across all manifests); IbtScanApi stream-aware commit (commitMutationName: INV_V2/DIBT_V2/IBT_V2, AMS→inv, rejects→inv), slip_id in the payload, parseCommitResponse keyed per mutation, undoDispatchDelivery(slip_id).
+- Evidence: 237 default tests green (8 new in original_contract_test.dart); analyze clean.
+- Next: UI wiring — truck-level routing on the baseline screens (auto-route scans across the truck's documents, hydrate via getTruckLoad, offload via undoDispatchDelivery with loaded:0 fallback).
 
 ### S-017 · 2026-11-30 · main agent · invoice-scanning recon (Sir Kiddow's commission)
 - Did: deep recon of the ORIGINAL scanner (dispatch_loading_app_v3.apk) — invoice flow fully documented in docs/invoice-scanning-recon.md: provider state model (Loads/Auth/Session/ErrorNotifier, one-active-document mutual exclusion, SharedPreferences fleet persistence), every scan function (checkTyre/checkTyreInDocument/markAsLoaded/unload/switch dialogs), the verbatim error-message catalog, feedback contract (correct.mp3/issue.mp3 + medium/heavy haptics), the 4-state HUD, and the SDL-verified backend contract: THREE type-specific commits (INV_V2/DIBT_V2/IBT_V2), undoDispatchDelivery(slip_id) as the real unload, getTruckLoad(registration) read-back, rejects gate reject_accepted == 1 with document_no 'REJECTS', commit input carries slip_id. Prior artifacts reused: Despatch_3/RE_Analysis (blutter/jadx/apktool), V3 reports, reconstructed_app source.
