@@ -1,0 +1,1647 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/haptics.dart';
+import '../../core/utils/scan_sounds.dart';
+import '../../data/models/ibt_manifest.dart';
+import '../../data/services/appsync_manifest_service.dart';
+import '../../data/repositories/settings_repository.dart';
+import '../../dispatch/dispatch_api.dart';
+import '../../dispatch/domain/document_number.dart';
+import '../../dispatch/hardware/nfc_scan_service.dart';
+import '../../dispatch/ibt_scan_api.dart';
+import '../../dispatch/models/slip_tyre.dart';
+
+/// THE truck screen — invoice scope (no cash), built to the reviewed
+/// HTML prototype (design/truck-screen-prototype.html). Accordions are
+/// the organization; invoices/DIBTs are tyre blocks, IBTs are capacity
+/// lines; the truck total is always visible; scanning routes silently
+/// across the truck's documents (rules v2 RV1-RV9).
+class TruckScreen extends StatefulWidget {
+  const TruckScreen({super.key, this.initialDocs = const []});
+
+  /// Test seam only — pre-staged documents for widget tests.
+  final List<StagedDoc> initialDocs;
+
+  @override
+  State<TruckScreen> createState() => _TruckScreenState();
+}
+
+/// One in-memory staged document (RV: the backend is the source of
+/// truth — no persistent cache layer).
+class StagedDoc {
+  StagedDoc({
+    required this.stream,
+    required this.documentNo,
+    this.customer,
+    this.slips = const [],
+    this.lines = const [],
+  });
+
+  final DocumentStream stream;
+  final String documentNo;
+  String? customer;
+  List<SlipTyre> slips;
+  List<IbtLineItem> lines;
+
+  bool get isIbt => stream == DocumentStream.ibt;
+  int get loaded => isIbt
+      ? lines.fold(0, (s, l) => s + l.loadedQuantity)
+      : slips.where((s) => s.isLoaded).length;
+  int get total =>
+      isIbt ? lines.fold(0, (s, l) => s + l.targetTotal) : slips.length;
+}
+
+class _TruckScreenState extends State<TruckScreen>
+    with WidgetsBindingObserver {
+  final NfcScanService _nfc = NfcScanService();
+  final TextEditingController _slipController = TextEditingController();
+  StreamSubscription<String>? _scanSub;
+
+  final List<_DocRow> _docRows = [_DocRow()];
+  List<StagedDoc> _docs = [];
+  final Set<String> _open = {};
+  final Map<String, String> _filters = {};
+  final List<String> _recent = [];
+  final List<_StageResult> _results = [];
+  final Set<String> _sessionUids = {};
+  String? _pendingUid;
+
+  String _reg = '';
+  String _driver = '';
+  String _tripId = 'TRUCK';
+  int _target = 0;
+
+  bool _resolving = false;
+  bool _scanArmed = false;
+  bool _scanBusy = false;
+  String? _banner;
+  bool _bannerOk = false;
+  Timer? _bannerTimer;
+  int? _operatorId;
+  String? _operatorName;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _docs = List.of(widget.initialDocs);
+    for (final d in _docs) {
+      _recent.add(d.documentNo);
+    }
+    _scanSub = _nfc.scans.listen(_handleScan);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_armScan(announceFailure: false));
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _scanArmed) {
+      _disarmScan();
+    }
+    if (state == AppLifecycleState.resumed && !_scanArmed && mounted) {
+      unawaited(_armScan(announceFailure: false));
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _bannerTimer?.cancel();
+    _scanSub?.cancel();
+    _nfc.stop();
+    _nfc.dispose();
+    _slipController.dispose();
+    for (final row in _docRows) {
+      row.controller.dispose();
+    }
+    super.dispose();
+  }
+
+  // ── Banner ────────────────────────────────────────────────────────────
+
+  void _showBanner(String message, bool ok) {
+    if (!mounted) return;
+    _bannerTimer?.cancel();
+    setState(() {
+      _banner = message;
+      _bannerOk = ok;
+    });
+    if (ok) {
+      _bannerTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _banner = null);
+      });
+    } else {
+      _bannerTimer = null; // error banners persist until next scan/tap
+    }
+  }
+
+  // ── Staging ───────────────────────────────────────────────────────────
+
+  Future<void> _stageAll() async {
+    final specs = <(DocumentStream, String)>[];
+    for (final row in _docRows) {
+      final digits = row.controller.text.trim();
+      if (digits.isEmpty) continue;
+      specs.add((row.type, '${row.type.code}$digits'));
+    }
+    if (specs.isEmpty || _resolving) return;
+    setState(() => _resolving = true);
+    final results = <_StageResult>[];
+    await Future.wait([
+      for (final (stream, no) in specs) _stageOne(stream, no, results),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _results
+        ..clear()
+        ..addAll(results);
+      _resolving = false;
+      for (final row in _docRows) {
+        row.controller.clear();
+      }
+    });
+    final ok = results.where((r) => r.ok).length;
+    final failed = results.length - ok;
+    _showBanner(
+      failed == 0
+          ? 'Staged ${results.length} document${results.length == 1 ? '' : 's'}'
+          : 'Staged $ok · $failed failed — check the chips',
+      failed == 0,
+    );
+  }
+
+  Future<void> _stageOne(
+    DocumentStream stream,
+    String documentNo,
+    List<_StageResult> results,
+  ) async {
+    try {
+      if (stream == DocumentStream.ibt) {
+        final doc = await AppSyncManifestService.fetchIbtDocument(documentNo);
+        final staged = StagedDoc(
+          stream: stream,
+          documentNo: doc.documentNo,
+          lines: doc.lineItems,
+        );
+        _docs.add(staged);
+        _recent.insert(0, doc.documentNo);
+        results.add(_StageResult(documentNo, ok: true));
+      } else {
+        final slips = await DispatchApi.fetchDeliverySlips(
+          inv: stream == DocumentStream.inv ? documentNo : '',
+          dibt: stream == DocumentStream.dibt ? documentNo : '',
+        );
+        final staged = StagedDoc(
+          stream: stream,
+          documentNo: documentNo,
+          slips: slips,
+        );
+        _docs.add(staged);
+        _recent.insert(0, documentNo);
+        results.add(_StageResult(documentNo, ok: true, customer: _firstCustomer(slips)));
+      }
+    } on Exception catch (e) {
+      final m = e.toString().toLowerCase();
+      final notFound = m.contains('not found') || m.contains('no document');
+      results.add(_StageResult(
+        documentNo,
+        ok: false,
+        notFound: notFound,
+      ));
+    }
+  }
+
+  String? _firstCustomer(List<SlipTyre> slips) {
+    for (final s in slips) {
+      final c = (s.customerName ?? '').trim();
+      if (c.isNotEmpty) return c;
+    }
+    return null;
+  }
+
+  void _removeDocument(StagedDoc doc) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('REMOVE DOCUMENT',
+            style: TextStyle(fontWeight: FontWeight.w900)),
+        content: Text('Remove ${doc.documentNo} from this truck?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('KEEP')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('REMOVE',
+                style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.errorStrong(context))),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _docs.removeWhere((d) => d.documentNo == doc.documentNo);
+      _open.remove(doc.documentNo);
+    });
+    AppHaptics.medium();
+    _showBanner('Removed ${doc.documentNo}', true);
+  }
+
+  // ── Scanning ──────────────────────────────────────────────────────────
+
+  Future<void> _armScan({bool announceFailure = true}) async {
+    final settings = SettingsRepository();
+    await settings.loadSettings();
+    if (!settings.nfcEnabled) {
+      if (announceFailure) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('NFC scanning is turned off in Settings', false);
+      }
+      return;
+    }
+    try {
+      await _nfc.start();
+      if (mounted) setState(() => _scanArmed = true);
+    } catch (_) {
+      if (mounted && announceFailure) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('NFC not available on this device', false);
+      }
+    }
+  }
+
+  Future<void> _disarmScan() async {
+    await _nfc.stop();
+    if (mounted) setState(() => _scanArmed = false);
+  }
+
+  String get _operatorNotFoundMessage => _operatorName == null
+      ? 'Set the despatcher name in Settings'
+      : 'Operator $_operatorName not found';
+
+  Future<int?> _resolveOperator() async {
+    if (_operatorId != null) return _operatorId;
+    final settings = SettingsRepository();
+    await settings.loadSettings();
+    final name = settings.despatcherName.trim();
+    if (name.isEmpty) return null;
+    _operatorName = name;
+    try {
+      final id = await IbtScanApi.resolveOperatorId(operatorName: name);
+      _operatorId = id;
+      return id;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> _handleScan(String uid) async {
+    if (!RegExp(r'^[0-9A-Fa-f]{14}$').hasMatch(uid)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Personnel badge — scan a tyre tag', false);
+      return;
+    }
+    if (_scanBusy) {
+      _pendingUid = uid;
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _scanBusy = true;
+      _banner = null;
+    });
+    try {
+      if (_reg.isEmpty) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Set the truck REG first', false);
+        return;
+      }
+      final operatorId = await _resolveOperator();
+      if (operatorId == null) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(_operatorNotFoundMessage, false);
+        return;
+      }
+
+      SlipTyre? tyre;
+      try {
+        tyre = await DispatchApi.fetchTyreByUid(uid);
+      } catch (_) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Connection failed — try again', false);
+        return;
+      }
+      if (tyre == null || tyre.uid == null) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Tyre Not Found', false);
+        return;
+      }
+      await _processTyre(tyre, operatorId);
+    } catch (e) {
+      debugPrint('Scan pipeline error: $e');
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Scan failed — try again', false);
+    } finally {
+      if (mounted) setState(() => _scanBusy = false);
+      final next = _pendingUid;
+      _pendingUid = null;
+      if (next != null && mounted) {
+        unawaited(_handleScan(next));
+      }
+    }
+  }
+
+  /// The routing core (RV2): a tyre on ANY document of this truck scans
+  /// silently under the right one — no switch dialogue.
+  Future<void> _processTyre(SlipTyre tyre, int operatorId) async {
+    final uid = tyre.uid!;
+
+    // Already loaded (anywhere) → the unload dialogue (RV4).
+    if (_sessionUids.contains(uid)) {
+      await _promptUnload(tyre, operatorId);
+      return;
+    }
+    for (final doc in _docs) {
+      SlipTyre? found;
+      for (final s in doc.slips) {
+        if (s.uid == uid) {
+          found = s;
+          break;
+        }
+      }
+      if (found != null && found.isLoaded) {
+        await _promptUnload(tyre, operatorId);
+        return;
+      }
+    }
+
+    if (tyre.isDump) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('This tyre is dumped', false);
+      return;
+    }
+
+    // Membership routing — invoices/DIBTs first (exact uid), then IBT
+    // lines by size+rubber with capacity.
+    for (final doc in _docs.where((d) => !d.isIbt)) {
+      if (doc.slips.any((s) => s.uid == uid)) {
+        await _commitLoad(tyre, doc, operatorId);
+        return;
+      }
+    }
+    for (final doc in _docs.where((d) => d.isIbt)) {
+      for (final line in doc.lines) {
+        final fits = line.sizeId != null &&
+            line.rubberId != null &&
+            line.sizeId == tyre.sizeId &&
+            line.rubberId == tyre.rubberId;
+        if (fits && line.loadedQuantity < line.targetTotal) {
+          await _commitLoad(tyre, doc, operatorId);
+          return;
+        }
+      }
+    }
+
+    ScanSounds.error();
+    AppHaptics.error();
+    _showBanner('Not on this truck', false);
+  }
+
+  Future<void> _commitLoad(
+    SlipTyre tyre,
+    StagedDoc doc,
+    int operatorId,
+  ) async {
+    final uid = tyre.uid!;
+    final ScanCommitResult result;
+    try {
+      result = await IbtScanApi.commitScan(
+        uid: uid,
+        registration: _reg,
+        personnelId: operatorId,
+        documentNo: doc.documentNo,
+        stream: doc.stream,
+        slipId: tyre.idSlip,
+        screen: 'truck_screen',
+      );
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — try again', false);
+      return;
+    }
+    switch (result) {
+      case ScanCommitSuccess():
+        setState(() {
+          _sessionUids.add(uid);
+          if (doc.isIbt) {
+            _markLineLoaded(doc, tyre);
+          } else {
+            _markSlipLoaded(doc, uid);
+          }
+        });
+        ScanSounds.success();
+        AppHaptics.success();
+        _showBanner(
+          'LOADED — ${tyre.slipNumber ?? uid} · ${doc.documentNo}',
+          true,
+        );
+      case ScanCommitDuplicate(:final name, :final scanTime):
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'Previously loaded by ${name ?? 'someone'}'
+          '${scanTime != null ? ' on $scanTime' : ''}',
+          false,
+        );
+      case ScanCommitRejected():
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Scan rejected by system', false);
+    }
+  }
+
+  void _markSlipLoaded(StagedDoc doc, String uid) {
+    for (final s in doc.slips) {
+      if (s.uid == uid) {
+        final i = doc.slips.indexOf(s);
+        doc.slips[i] = s.copyWith(loaded: 1, previousReg: _reg);
+        return;
+      }
+    }
+  }
+
+  void _markLineLoaded(StagedDoc doc, SlipTyre tyre) {
+    for (final line in doc.lines) {
+      final fits = line.sizeId == tyre.sizeId && line.rubberId == tyre.rubberId;
+      if (fits) {
+        final i = doc.lines.indexOf(line);
+        doc.lines[i] = line.copyWith(loadedQuantity: line.loadedQuantity + 1);
+        return;
+      }
+    }
+  }
+
+  Future<void> _promptUnload(SlipTyre tyre, int operatorId) async {
+    ScanSounds.error();
+    AppHaptics.error();
+    final doc = _findDocContaining(tyre.uid!);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('OFFLOAD?',
+            style: TextStyle(fontWeight: FontWeight.w900)),
+        content: Text(
+          'This tyre is already on this truck.\n\n'
+          '${tyre.slipNumber ?? tyre.uid} · ${doc?.documentNo ?? ''}\n\n'
+          'Offload it (remove from the truck) or keep scanning?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('CONTINUE SCANNING'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('OFFLOAD',
+                style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.warningStrong(context))),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    // RV6 — the original's real unload, with the loaded:0 commit as
+    // fallback when the slip id is unknown.
+    var undone = false;
+    if (tyre.idSlip != null) {
+      final reverted = await IbtScanApi.undoDispatchDelivery(tyre.idSlip!);
+      undone = reverted != null;
+    }
+    if (!undone && doc != null) {
+      final result = await IbtScanApi.commitScan(
+        uid: tyre.uid!,
+        registration: _reg,
+        personnelId: operatorId,
+        documentNo: doc.documentNo,
+        stream: doc.stream,
+        slipId: tyre.idSlip,
+        loaded: 0,
+        screen: 'truck_screen',
+      );
+      undone = result is ScanCommitSuccess;
+    }
+    if (!undone) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Offload failed — try again', false);
+      return;
+    }
+    setState(() {
+      _sessionUids.remove(tyre.uid!);
+      for (final d in _docs) {
+        if (d.isIbt) continue;
+        for (final s in d.slips) {
+          if (s.uid == tyre.uid) {
+            d.slips[d.slips.indexOf(s)] = s.copyWith(loaded: 0);
+          }
+        }
+      }
+    });
+    ScanSounds.success();
+    AppHaptics.success();
+    _showBanner('OFFLOADED — ${doc?.documentNo ?? ''}', true);
+  }
+
+  StagedDoc? _findDocContaining(String uid) {
+    for (final d in _docs) {
+      if (d.slips.any((s) => s.uid == uid)) return d;
+    }
+    return null;
+  }
+
+  // ── Truck totals ──────────────────────────────────────────────────────
+
+  (int, int, int) _truckTotals() {
+    var loaded = 0, total = 0;
+    for (final d in _docs) {
+      loaded += d.loaded;
+      total += d.total;
+    }
+    return (loaded, total, (total - loaded).clamp(0, total));
+  }
+
+  // ── UI ────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final (loaded, total, left) = _truckTotals();
+    final done = total > 0 && left == 0;
+    return Scaffold(
+      appBar: AppBar(
+        title: GestureDetector(
+          onTap: _editTruck,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_tripId,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w900)),
+                  Text(
+                    '${_reg.isEmpty ? 'no REG' : _reg} · $_driver',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.dynamicTextMuted(context)),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.edit_rounded,
+                  size: 15, color: AppColors.dynamicTextMuted(context)),
+            ],
+          ),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        children: [
+          _totalCard(context, loaded, total, left, done),
+          const SizedBox(height: 10),
+          _stageCard(context),
+          if (_reg.isEmpty) ...[
+            const SizedBox(height: 10),
+            _regWarning(context),
+          ],
+          const SizedBox(height: 10),
+          _scanCard(context),
+          if (_banner != null) ...[
+            const SizedBox(height: 10),
+            _bannerCard(context),
+          ],
+          const SizedBox(height: 14),
+          for (final doc in _docs) ...[
+            _documentSection(context, doc),
+            const SizedBox(height: 8),
+          ],
+          if (_docs.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Text(
+                'No documents staged.\nPick a type and add the digits above.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 13, color: AppColors.dynamicTextMuted(context)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _totalCard(
+      BuildContext context, int loaded, int total, int left, bool done) {
+    final color = done
+        ? AppColors.successStrong(context)
+        : AppColors.infoStrong(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('TRUCK TOTAL',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.4,
+                  color: AppColors.dynamicTextMuted(context))),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text('$loaded',
+                  style: TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.w900,
+                      height: 1,
+                      fontFamily: 'monospace',
+                      color: AppColors.dynamicTextPrimary(context))),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4, left: 4),
+                child: Text(
+                  total > 0 ? '/ $total loaded' : 'loaded',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.dynamicTextMuted(context)),
+                ),
+              ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('$left LEFT',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                        color: color)),
+              ),
+            ],
+          ),
+          if (total > 0) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: LinearProgressIndicator(
+                value: (loaded / total).clamp(0.0, 1.0),
+                minHeight: 7,
+                backgroundColor: AppColors.dynamicSurfaceSunk(context),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _stageCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceRaised(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.dynamicBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('STAGE DOCUMENTS',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                  color: AppColors.dynamicTextMuted(context))),
+          const SizedBox(height: 8),
+          for (var i = 0; i < _docRows.length; i++) ...[
+            _docRow(context, i),
+            if (i < _docRows.length - 1) const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                AppHaptics.light();
+                setState(() => _docRows.add(_DocRow()));
+              },
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('ADD DOCUMENT'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.dynamicTextMuted(context),
+                textStyle: const TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+          if (_recent.isNotEmpty && !_resolving)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final no in _recent.take(6))
+                  GestureDetector(
+                    onTap: () {
+                      AppHaptics.light();
+                      _stageRecent(no);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.dynamicSurfaceSunk(context),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                            color: AppColors.dynamicBorder(context)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.history_rounded,
+                              size: 12,
+                              color: AppColors.dynamicTextMuted(context)),
+                          const SizedBox(width: 5),
+                          Text(no,
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: 'monospace',
+                                  color:
+                                      AppColors.dynamicTextPrimary(context))),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: _resolving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final r in _results) _resultChip(context, r),
+                        ],
+                      ),
+              ),
+              TextButton(
+                onPressed: _resolving ? null : _stageAll,
+                child: const Text('STAGE ALL'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _stageRecent(String no) async {
+    setState(() => _resolving = true);
+    final results = <_StageResult>[];
+    StagedDoc? doc;
+    for (final d in _docs) {
+      if (d.documentNo == no) {
+        doc = d;
+        break;
+      }
+    }
+    if (doc == null) {
+      final stream = DocumentStream.values.firstWhere(
+        (s) => no.startsWith(s.code),
+        orElse: () => DocumentStream.inv,
+      );
+      await _stageOne(stream, no, results);
+    } else {
+      results.add(_StageResult(no, ok: false, notFound: false, duplicate: true));
+    }
+    if (!mounted) return;
+    setState(() {
+      _results
+        ..clear()
+        ..addAll(results);
+      _resolving = false;
+    });
+  }
+
+  Widget _resultChip(BuildContext context, _StageResult r) {
+    final (color, label) = r.ok
+        ? (
+            AppColors.successStrong(context),
+            r.customer != null && r.customer!.isNotEmpty
+                ? '${r.documentNo} · ${_short(r.customer!)}'
+                : r.documentNo
+          )
+        : r.duplicate
+            ? (AppColors.warningStrong(context), '${r.documentNo} dup')
+            : (AppColors.errorStrong(context),
+                '${r.documentNo} ${r.notFound ? '?' : 'offline'}');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(label,
+          style: TextStyle(
+              fontSize: 11, fontWeight: FontWeight.w800, color: color)),
+    );
+  }
+
+  String _short(String s) => s.length > 18 ? '${s.substring(0, 18)}…' : s;
+
+  Widget _docRow(BuildContext context, int index) {
+    final row = _docRows[index];
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceSunk(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.dynamicBorderLight(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              for (final type in const [
+                DocumentStream.inv,
+                DocumentStream.dibt,
+                DocumentStream.ibt,
+              ]) ...[
+                _typeChip(context, row, type),
+                const SizedBox(width: 6),
+              ],
+              const Spacer(),
+              if (_docRows.length > 1)
+                GestureDetector(
+                  onTap: () {
+                    AppHaptics.light();
+                    final removed = _docRows.removeAt(index);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      removed.controller.dispose();
+                    });
+                    setState(() {});
+                  },
+                  child: Icon(Icons.close_rounded,
+                      size: 18, color: AppColors.dynamicTextMuted(context)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: row.controller,
+            keyboardType: TextInputType.number,
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'monospace',
+                letterSpacing: 1,
+                color: AppColors.dynamicTextPrimary(context)),
+            onSubmitted: (_) => _stageAll(),
+            decoration: InputDecoration(
+              prefixText: '${row.type.code} ',
+              prefixStyle: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                  color: AppColors.dynamicTextMuted(context)),
+              hintText: 'digits only',
+              hintStyle: TextStyle(
+                  fontSize: 12, color: AppColors.dynamicTextMuted(context)),
+              isDense: true,
+              border: InputBorder.none,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _typeChip(BuildContext context, _DocRow row, DocumentStream type) {
+    final selected = row.type == type;
+    final color = selected
+        ? AppColors.infoStrong(context)
+        : AppColors.dynamicTextMuted(context);
+    return GestureDetector(
+      onTap: () {
+        AppHaptics.light();
+        setState(() => row.type = type);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppColors.infoStrong(context).withValues(alpha: 0.16)
+              : AppColors.dynamicSurfaceRaised(context),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected
+                ? AppColors.infoStrong(context).withValues(alpha: 0.7)
+                : AppColors.dynamicBorder(context),
+          ),
+        ),
+        child: Text(type.code,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
+                color: color)),
+      ),
+    );
+  }
+
+  Widget _regWarning(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.warningStrong(context).withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+            color: AppColors.warningStrong(context).withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded,
+              size: 17, color: AppColors.warningStrong(context)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'No REG set — tap the header to edit it before scanning',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.warningStrong(context)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _scanCard(BuildContext context) {
+    final color = _scanArmed
+        ? AppColors.successStrong(context)
+        : AppColors.errorStrong(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceRaised(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: _scanArmed
+              ? color.withValues(alpha: 0.5)
+              : AppColors.dynamicBorder(context),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.nfc_rounded, color: color, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('SCAN',
+                        style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1,
+                            color: AppColors.dynamicTextPrimary(context))),
+                    Text(
+                      _scanArmed
+                          ? 'WAITING FOR TAG — hold the tyre to the reader'
+                          : 'Scanner off',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: _scanArmed
+                              ? AppColors.successStrong(context)
+                              : AppColors.dynamicTextMuted(context)),
+                    ),
+                  ],
+                ),
+              ),
+              if (_scanBusy)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                TextButton(
+                  onPressed: _reg.isEmpty
+                      ? null
+                      : (_scanArmed ? _disarmScan : () => _armScan()),
+                  child: Text(_scanArmed ? 'Stop' : 'Arm'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _slipController,
+                  keyboardType: TextInputType.number,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      fontFamily: 'monospace',
+                      letterSpacing: 1,
+                      color: AppColors.dynamicTextPrimary(context)),
+                  decoration: InputDecoration(
+                    hintText: 'TYPE SLIP NUMBER — NO TAG?',
+                    hintStyle: TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.dynamicTextMuted(context),
+                        letterSpacing: 0.6),
+                    isDense: true,
+                    border: InputBorder.none,
+                  ),
+                  onSubmitted: (_) => _submitManualSlip(),
+                ),
+              ),
+              TextButton(
+                onPressed: _scanBusy ? null : _submitManualSlip,
+                child: const Text('SCAN'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitManualSlip() async {
+    final slip = int.tryParse(_slipController.text.trim());
+    _slipController.clear();
+    if (slip == null || _scanBusy) return;
+    setState(() => _scanBusy = true);
+    try {
+      final operatorId = await _resolveOperator();
+      if (operatorId == null) {
+        _showBanner(_operatorNotFoundMessage, false);
+        return;
+      }
+      SlipTyre? tyre;
+      try {
+        tyre = await DispatchApi.fetchTyreBySlipNumber(slip);
+      } catch (_) {
+        _showBanner('Connection failed — try again', false);
+        return;
+      }
+      if (tyre == null) {
+        _showBanner('Tyre Not Found', false);
+        return;
+      }
+      await _processTyre(tyre, operatorId);
+    } finally {
+      if (mounted) setState(() => _scanBusy = false);
+    }
+  }
+
+  Widget _bannerCard(BuildContext context) {
+    final color = _bannerOk
+        ? AppColors.successStrong(context)
+        : AppColors.errorStrong(context);
+    return GestureDetector(
+      onTap: () {
+        AppHaptics.light();
+        setState(() => _banner = null);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.5)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+                _bannerOk
+                    ? Icons.check_circle_rounded
+                    : Icons.error_rounded,
+                size: 20,
+                color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _banner!,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                    color: color),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _documentSection(BuildContext context, StagedDoc doc) {
+    final open = _open.contains(doc.documentNo);
+    final color = doc.isIbt
+        ? AppColors.infoStrong(context)
+        : AppColors.successStrong(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceRaised(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.dynamicBorder(context)),
+      ),
+      child: Column(
+        children: [
+          GestureDetector(
+            onTap: () {
+              AppHaptics.light();
+              setState(() {
+                if (open) {
+                  _open.remove(doc.documentNo);
+                } else {
+                  _open.add(doc.documentNo);
+                }
+              });
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(doc.documentNo,
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.dynamicTextPrimary(context))),
+                        if (doc.customer != null && doc.customer!.isNotEmpty)
+                          Text(doc.customer!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.dynamicTextMuted(context))),
+                      ],
+                    ),
+                  ),
+                  Text('${doc.loaded}/${doc.total}',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          fontFamily: 'monospace',
+                          color: color)),
+                  const SizedBox(width: 6),
+                  Icon(
+                      open
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 20,
+                      color: AppColors.dynamicTextMuted(context)),
+                ],
+              ),
+            ),
+          ),
+          if (open) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: doc.isIbt ? _ibtLines(context, doc) : _slipBlocks(context, doc),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                child: TextButton.icon(
+                  onPressed: () => _removeDocument(doc),
+                  icon: Icon(Icons.delete_outline_rounded,
+                      size: 16, color: AppColors.errorStrong(context)),
+                  label: Text('REMOVE DOCUMENT',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.errorStrong(context))),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ibtLines(BuildContext context, StagedDoc doc) {
+    return Column(
+      children: [
+        for (final line in doc.lines)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(line.description,
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.dynamicTextPrimary(context))),
+                    ),
+                    Text('${line.loadedQuantity}/${line.targetTotal}',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                            fontFamily: 'monospace',
+                            color: AppColors.infoStrong(context))),
+                  ],
+                ),
+                if (line.rcsCode != null) ...[
+                  const SizedBox(height: 2),
+                  Text('${line.rcsCode} · capacity ${line.targetTotal}',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.dynamicTextMuted(context))),
+                ],
+                const SizedBox(height: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: line.targetTotal > 0
+                        ? (line.loadedQuantity / line.targetTotal).clamp(0.0, 1.0)
+                        : 0,
+                    minHeight: 5,
+                    backgroundColor: AppColors.dynamicSurfaceSunk(context),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.infoStrong(context)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _slipBlocks(BuildContext context, StagedDoc doc) {
+    final filter = (_filters[doc.documentNo] ?? '').trim().toLowerCase();
+    final slips = [
+      for (final s in doc.slips)
+        if (filter.isEmpty ||
+            s.slipNumber.toString().contains(filter) ||
+            (s.serial ?? '').toLowerCase().contains(filter) ||
+            (s.pattern ?? '').toLowerCase().contains(filter) ||
+            (s.make ?? '').toLowerCase().contains(filter))
+          s,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          onChanged: (v) => setState(() => _filters[doc.documentNo] = v),
+          decoration: InputDecoration(
+            hintText: 'Search slip / serial…',
+            hintStyle: TextStyle(
+                fontSize: 12, color: AppColors.dynamicTextMuted(context)),
+            isDense: true,
+            prefixIcon: const Icon(Icons.search_rounded, size: 16),
+            border: InputBorder.none,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (slips.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Text('No tyres match',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.dynamicTextMuted(context))),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 10.0;
+              final width = (constraints.maxWidth - spacing) / 2;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final s in slips)
+                    SizedBox(
+                      width: width,
+                      child: _tyreBlock(context, doc, s),
+                    ),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _tyreBlock(BuildContext context, StagedDoc doc, SlipTyre tyre) {
+    final loaded = tyre.isLoaded;
+    final border = loaded
+        ? AppColors.successStrong(context)
+        : AppColors.dynamicTextMuted(context).withValues(alpha: 0.35);
+    final fill = loaded
+        ? AppColors.successStrong(context).withValues(alpha: 0.14)
+        : AppColors.dynamicSurfaceRaised(context);
+    return GestureDetector(
+      onLongPress: () => _blockAction(doc, tyre),
+      child: Container(
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: border, width: 1.2),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${tyre.slipNumber ?? tyre.serial ?? '?'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                        fontFamily: 'monospace',
+                        color: loaded
+                            ? AppColors.successStrong(context)
+                            : AppColors.dynamicTextPrimary(context)),
+                  ),
+                ),
+                if (tyre.isScrap)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppColors.errorStrong(context),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text('D',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              [
+                if (tyre.make != null && tyre.make!.isNotEmpty) tyre.make!,
+                if (tyre.pattern != null && tyre.pattern!.isNotEmpty)
+                  tyre.pattern!,
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 11, color: AppColors.dynamicTextMuted(context)),
+            ),
+            if (tyre.serial != null && tyre.serial!.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(tyre.serial!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'monospace',
+                      letterSpacing: 0.5,
+                      color: AppColors.dynamicTextSecondary(context))),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _blockAction(StagedDoc doc, SlipTyre tyre) async {
+    AppHaptics.medium();
+    final uid = tyre.uid;
+    if (uid == null || uid.isEmpty) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('No tag uid for this slip', false);
+      return;
+    }
+    final operatorId = await _resolveOperator();
+    if (operatorId == null) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner(_operatorNotFoundMessage, false);
+      return;
+    }
+    if (!mounted) return;
+    if (tyre.isLoaded) {
+      await _promptUnload(tyre, operatorId);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('LOAD TYRE',
+            style: TextStyle(fontWeight: FontWeight.w900)),
+        content: Text(
+            'Load ${tyre.slipNumber ?? uid} under ${doc.documentNo}?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('CANCEL')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('LOAD',
+                style: TextStyle(fontWeight: FontWeight.w900)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _commitLoad(tyre, doc, operatorId);
+  }
+
+  // ── Truck details ─────────────────────────────────────────────────────
+
+  Future<void> _editTruck() async {
+    AppHaptics.medium();
+    final reg = TextEditingController(text: _reg);
+    final driver = TextEditingController(text: _driver);
+    final tripId = TextEditingController(text: _tripId);
+    final target = TextEditingController(
+        text: _target > 0 ? '$_target' : '');
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        padding: EdgeInsets.fromLTRB(
+            20, 12, 20, 20 + MediaQuery.of(sheetContext).viewInsets.bottom),
+        decoration: BoxDecoration(
+          color: AppColors.dynamicSurfaceRaised(sheetContext),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border.all(color: AppColors.dynamicBorder(sheetContext)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('TRUCK DETAILS',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.2,
+                      color: AppColors.dynamicTextMuted(sheetContext))),
+              const SizedBox(height: 10),
+              TextField(
+                  controller: reg,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                      labelText: 'REG NUMBER', isDense: true)),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: driver,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                      labelText: 'DRIVER', isDense: true)),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: tripId,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                      labelText: 'TRIP ID', isDense: true)),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: target,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                      labelText: 'TARGET (0 = none)', isDense: true)),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheetContext, true),
+                  style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
+                  child: const Text('SAVE',
+                      style: TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    setState(() {
+      _reg = reg.text.trim().toUpperCase();
+      _driver = driver.text.trim();
+      _tripId = tripId.text.trim().isEmpty ? 'TRUCK' : tripId.text.trim();
+      _target = int.tryParse(target.text.trim()) ?? 0;
+    });
+    reg.dispose();
+    driver.dispose();
+    tripId.dispose();
+    target.dispose();
+    AppHaptics.success();
+    _showBanner('Truck updated — $_reg · $_driver', true);
+  }
+}
+
+class _DocRow {
+  _DocRow();
+
+  DocumentStream type = DocumentStream.inv;
+  final TextEditingController controller = TextEditingController();
+}
+
+class _StageResult {
+  _StageResult(
+    this.documentNo, {
+    required this.ok,
+    this.notFound = false,
+    this.duplicate = false,
+    this.customer,
+  });
+
+  final String documentNo;
+  final bool ok;
+  final bool notFound;
+  final bool duplicate;
+  final String? customer;
+}

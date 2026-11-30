@@ -145,6 +145,21 @@ class DispatchApi {
     return rows.isEmpty ? null : jsonString(rows.first['serial']);
   }
 
+  /// Manual slip-number entry — slip number → confirmation-sheet match →
+  /// UID hydration (the CSID rows are slimmer, live-verified).
+  static Future<SlipTyre?> fetchTyreBySlipNumber(int slipNumber) async {
+    final slip = await fetchSlipWithNumber(slipNumber);
+    if (slip == null) return null;
+    final byCs = await fetchTyreByCsId(slip.csId);
+    for (final t in byCs) {
+      if (t.idSlip != slip.idSlip) continue;
+      final uid = t.uid;
+      if (uid == null || uid.isEmpty) return t;
+      return await fetchTyreByUid(uid) ?? t;
+    }
+    return null;
+  }
+
   static Future<SlipTyre?> fetchTyreBySerial(String serial) async {
     const q = r'''
     query MyQuery($serial: String!) {

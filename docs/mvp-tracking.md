@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-021 · 2026-11-30 · main agent · Flutter truck screen (v4.0.2) — the prototype, in the app
+- Did: the reviewed HTML prototype implemented as lib/presentation/screens/truck_screen.dart — invoice scope, no cash: truck total card (loaded/expected/LEFT + progress, green when done), type+digits CC/BCC staging (INV/DIBT/IBT) with customer result chips + session recents, accordion sections (closed by default): INV/DIBT tyre blocks (slip/make·pattern/serial, D badge, white→green) with long-press LOAD/offload, IBT capacity lines with progress, REMOVE DOCUMENT inside the opened accordion, scan card with REG guard + manual slip entry (fetchTyreBySlipNumber ported to the baseline), truck details sheet (REG/driver/trip/target). Routing core: silent truck-level routing across all staged docs, per-stream commits with slip_id, offload via undoDispatchDelivery (loaded:0 fallback). Additive only — Today header gains a Truck button; existing screens untouched. resolveOperatorId ported with legacy fallback (new screen uses the configured despatcher, old screens unchanged).
+- Evidence: 245 default tests green (4 new truck-screen tests); analyze clean.
+- Next: Sir Kiddow's on-device trial of the Truck screen; then fold in remaining corrections.
+
 ### S-020 · 2026-11-30 · main agent · diagnostics pipeline (v4.0.1) — errors captured and sent
 - Did: detailed, useful error capture: DiagnosticsService.install() hooks FlutterError.onError + PlatformDispatcher.onError (records AND keeps default reporting); scan-commit exceptions recorded with context (screen/uid/document). SQLite v10 `diagnostics` table (local-first, offline-safe) + debounced batch flush to Supabase `error_logs` (migration 20261130000000_error_logs.sql — APPLY MANUALLY to the project or via supabase CLI). Settings → Diagnostics screen: list with severity dots, expandable stack/context, SEND NOW, SHARE (text export), CLEAR.
 - Evidence: 241 default tests green (4 new); analyze clean.

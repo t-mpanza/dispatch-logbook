@@ -1,0 +1,172 @@
+import 'package:dispatch_diary/core/utils/scan_sounds.dart';
+import 'package:dispatch_diary/data/models/ibt_manifest.dart';
+import 'package:dispatch_diary/dispatch/domain/document_number.dart';
+import 'package:dispatch_diary/dispatch/models/slip_tyre.dart';
+import 'package:dispatch_diary/presentation/screens/truck_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// The Flutter truck screen, built to the reviewed prototype — invoice
+/// scope, accordion organization, silent truck-level routing.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    SharedPreferences.setMockInitialValues({'nfc_enabled': false});
+    ScanSounds.enabled = false;
+  });
+
+  StagedDoc dibtDoc() => StagedDoc(
+        stream: DocumentStream.dibt,
+        documentNo: 'DIBT0179154',
+        customer: 'EPS COURIERS SERVICES',
+        slips: const [
+          SlipTyre(
+            uid: '1D0DF19A091080',
+            slipNumber: 96962259,
+            serial: '2608E105',
+            make: 'GOOD YEAR',
+            pattern: 'M90L',
+          ),
+          SlipTyre(
+            uid: '1D6D0297021080',
+            slipNumber: 98962056,
+            serial: 'DUD - DAMAGE BELT',
+            make: 'BISON',
+            pattern: 'MM1',
+            loaded: 1,
+            rejectAccepted: 2,
+          ),
+        ],
+      );
+
+  StagedDoc ibtDoc() => StagedDoc(
+        stream: DocumentStream.ibt,
+        documentNo: 'IBT122773',
+        lines: const [
+          IbtLineItem(
+            id: 'IBT122773_line_0',
+            description: '315/80R22.5 M90L STOCK RETREAD',
+            rcsCode: 'RCS317',
+            sizeId: 70,
+            rubberId: 36,
+            targetTotal: 83,
+            loadedQuantity: 4,
+          ),
+        ],
+      );
+
+  Future<void> pumpScreen(
+    WidgetTester tester, {
+    List<StagedDoc> docs = const [],
+  }) async {
+    await tester.binding.setSurfaceSize(const Size(900, 2800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      home: TruckScreen(initialDocs: docs),
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await tester.pump();
+  }
+
+  testWidgets('renders the truck screen skeleton (invoice scope, no cash)',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester);
+      expect(find.text('TRUCK TOTAL'), findsOneWidget);
+      expect(find.text('STAGE DOCUMENTS'), findsOneWidget);
+      expect(find.text('SCAN'), findsWidgets);
+      expect(find.textContaining('No documents staged'), findsOneWidget);
+      // REG empty by default → the guard warning is visible.
+      expect(
+        find.textContaining('No REG set — tap the header'),
+        findsOneWidget,
+      );
+      // Invoice scope: no cash affordances.
+      expect(find.textContaining('CASH'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('staged docs: closed accordions, customer on header, blocks inside',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester, docs: [dibtDoc(), ibtDoc()]);
+
+      // Accordions CLOSED by default — organization per the prototype.
+      // The number also appears as a RECENT chip; the header is the last.
+      expect(find.text('DIBT0179154'), findsWidgets);
+      expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
+      expect(find.text('96962259'), findsNothing);
+
+      await tester.tap(find.text('DIBT0179154').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(find.text('96962259'), findsOneWidget);
+      expect(find.text('2608E105'), findsOneWidget);
+      expect(find.text('GOOD YEAR · M90L'), findsOneWidget);
+      // Reject tyre carries the D badge.
+      expect(find.text('D'), findsOneWidget);
+      expect(find.text('REMOVE DOCUMENT'), findsWidgets);
+      // IBT section is lines, not blocks.
+      await tester.tap(find.text('IBT122773').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(find.text('RCS317 · capacity 83'), findsOneWidget);
+      // 4/83 appears in the accordion header AND the line row.
+      expect(find.text('4/83'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('remove document from inside the accordion', (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester, docs: [dibtDoc()]);
+      await tester.tap(find.text('DIBT0179154').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      await tester.tap(find.text('REMOVE DOCUMENT').first);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      await tester.tap(find.text('REMOVE').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      // The number may remain only as a historical RECENT chip.
+      expect(find.text('REMOVE DOCUMENT'), findsNothing);
+      expect(find.textContaining('No documents staged'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('truck details sheet edits REG and clears the guard',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester);
+      await tester.tap(find.text('TRUCK'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(find.text('TRUCK DETAILS'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'REG NUMBER'),
+        'HW72JS',
+      );
+      final saveButton = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('SAVE'),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      saveButton.onPressed!();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.textContaining('HW72JS'), findsWidgets);
+      expect(find.textContaining('No REG set'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

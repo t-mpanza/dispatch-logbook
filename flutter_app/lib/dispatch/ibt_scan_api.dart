@@ -63,11 +63,61 @@ class IbtScanApi {
   ///
   /// Network/auth failures PROPAGATE as ScanCommitException so the UI can
   /// say "connection failed" — null means the operator truly was not found.
-  static Future<int?> resolveOperatorId() async {
+  /// The pure name selector — RV1: the operator is whoever Settings
+  /// says. [operatorName] is the configured despatcher name (one token =
+  /// first OR last name; two+ tokens = first + last). Active rows only;
+  /// a real badge uid (not the shared 30000000 placeholder) wins.
+  static int? selectOperatorId(
+    List<Map<String, dynamic>> rows,
+    String operatorName,
+  ) {
+    final tokens = operatorName
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return null;
+
+    bool nameMatches(Map<String, dynamic> row) {
+      final fn = (jsonString(row['first_name'] ?? '') ?? '').trim().toLowerCase();
+      final ln = (jsonString(row['last_name'] ?? '') ?? '').trim().toLowerCase();
+      if (tokens.length >= 2) {
+        return fn == tokens.first && ln == tokens.last;
+      }
+      return fn == tokens.single || ln == tokens.single;
+    }
+
+    int? best;
+    for (final row in rows) {
+      if (!nameMatches(row)) continue;
+      if (jsonInt(row['active']) != 1) continue;
+      final uid = jsonString(row['uid']) ?? '';
+      final id = jsonInt(row['idFactory_Personnel']);
+      if (id == null) continue;
+      if (uid.isNotEmpty && uid != '30000000') return id;
+      best ??= id;
+    }
+    return best;
+  }
+
+  /// Resolve the configured despatcher's idFactory_Personnel once per
+  /// process. RV1: [operatorName] comes from Settings. When it is empty
+  /// the LEGACY fallback keeps the pre-existing screens working exactly
+  /// as before (no destructive changes during the transition).
+  static Future<int?> resolveOperatorId({String? operatorName}) async {
     if (_cachedOperatorId != null) return _cachedOperatorId;
 
-    const firstName = 'Theolus';
-    const lastName = 'Mpanza';
+    final name = (operatorName ?? '').trim().isEmpty
+        ? 'Theolus Mpanza'
+        : operatorName!.trim();
+    final tokens = name
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final firstName = tokens.isNotEmpty ? tokens.first : '';
+    final lastName = tokens.length >= 2 ? tokens.last : '';
 
     const listQuery = r'''
     query MyQuery {
@@ -81,38 +131,15 @@ class IbtScanApi {
     }
     ''';
 
-    bool nameMatches(Map<String, dynamic> row) {
-      final fn = jsonString(row['first_name'] ?? '') ?? '';
-      final ln = jsonString(row['last_name'] ?? '') ?? '';
-      return fn.trim().toLowerCase() == firstName.toLowerCase() &&
-          ln.trim().toLowerCase() == lastName.toLowerCase();
-    }
-
-    // Path 1: read-only list (network failures propagate).
     final data = await _post(query: listQuery);
     final rows = jsonMapList(data['listFactoryPersonnel']);
 
-    int? best;
-    for (final row in rows) {
-      if (!nameMatches(row)) continue;
-      if (jsonInt(row['active']) != 1) continue;
-      final uid = jsonString(row['uid']) ?? '';
-      final id = jsonInt(row['idFactory_Personnel']);
-      if (id == null) continue;
-      // A real badge (not the shared 30000000 placeholder) wins.
-      if (uid.isNotEmpty && uid != '30000000') {
-        _cachedOperatorId = id;
-        return id;
-      }
-      best ??= id;
+    final selected = selectOperatorId(rows, name);
+    if (selected != null) {
+      _cachedOperatorId = selected;
+      return selected;
     }
 
-    if (best != null) {
-      _cachedOperatorId = best;
-      return best;
-    }
-
-    // Path 2: user-pool fallback (best-effort; never throws).
     try {
       const poolQuery = r'''
       query MyQuery($first_name: String, $last_name: String, $email: String) {
@@ -133,14 +160,11 @@ class IbtScanApi {
         _cachedOperatorId = id;
         return id;
       }
-    } catch (_) {
-      // Best-effort fallback only.
-    }
+    } catch (_) {}
 
     return null;
   }
 
-  /// Pure payload builder — the mutation can never be sent malformed.
   static Map<String, dynamic> buildScanPayload({
     required String uid,
     required String registration,

@@ -20,6 +20,7 @@ import '../widgets/welcome_sheet.dart';
 import 'day_screen.dart';
 import 'new_entry_screen.dart';
 import 'settings_screen.dart';
+import 'truck_screen.dart';
 
 /// Home: the day at a glance. Greeting, headline numbers, quick actions and
 /// today's activity — everything a despatch worker needs first.
@@ -167,6 +168,15 @@ class _TodayScreenState extends State<TodayScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => const SettingsScreen(),
+                                  ),
+                                );
+                              },
+                              onTruck: () {
+                                AppHaptics.light();
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const TruckScreen(),
                                   ),
                                 );
                               },
@@ -695,6 +705,7 @@ class _HeaderActions extends StatelessWidget {
   final VoidCallback onYesterday;
   final VoidCallback onToggleSun;
   final bool isSun;
+  final VoidCallback onTruck;
 
   const _HeaderActions({
     required this.version,
@@ -702,6 +713,7 @@ class _HeaderActions extends StatelessWidget {
     required this.onYesterday,
     required this.onToggleSun,
     required this.isSun,
+    required this.onTruck,
   });
 
   @override
@@ -718,6 +730,13 @@ class _HeaderActions extends StatelessWidget {
               label: isSun ? 'Day' : 'Night',
               highlight: isSun,
               onTap: onToggleSun,
+            ),
+            const SizedBox(width: 6),
+            _roundIconButton(
+              context,
+              icon: Icons.local_shipping_rounded,
+              label: 'Truck',
+              onTap: onTruck,
             ),
             const SizedBox(width: 6),
             _roundIconButton(
