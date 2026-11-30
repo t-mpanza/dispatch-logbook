@@ -112,14 +112,6 @@
     background: var(--blue); color: #fff; border: none; border-radius: 10px;
     font-weight: 800; font-size: 13px; padding: 9px 16px; cursor: pointer; letter-spacing: .4px;
   }
-  /* ── Cash ── */
-  .cash {
-    display: flex; align-items: center; gap: 10px; cursor: pointer;
-    border-radius: 14px; margin: 10px 14px; padding: 12px 14px;
-    background: var(--surface); border: 1px solid var(--border);
-    font-weight: 800; font-size: 13px; color: var(--muted);
-  }
-  .cash.armed { color: var(--amber); border-color: rgba(251,191,36,.7); border-width: 2px; background: rgba(251,191,36,.08); }
   /* ── Scan card ── */
   .scan {
     display: flex; align-items: center; gap: 12px;
@@ -280,12 +272,6 @@
     </div>
   </div>
 
-  <!-- Cash toggle -->
-  <div class="cash" id="cashCard" onclick="toggleCash()">
-    <span style="font-size:18px">💰</span>
-    <span id="cashLabel">CASH — tap to arm (accept-anything, rides the IBT)</span>
-  </div>
-
   <!-- REG warning -->
   <div class="reg-warn" id="regWarn" style="display:none">⚠ No REG set — tap the header to edit it before scanning</div>
 
@@ -392,7 +378,7 @@ let docs = [
   },
 ];
 const recent = ['DIBT0179154', 'INV2392908', 'IBT122773'];
-let cashArmed = false, cashCount = 0, armed = false;
+let armed = false;
 let unloadTarget = null, removeTarget = null;
 
 // ── Rendering ──
@@ -406,7 +392,6 @@ function tyreTotal() {
       loaded += d.tyres.filter(t => t.loaded).length;
     }
   }
-  loaded += cashCount;
   return { loaded, total, left: Math.max(total - loaded, 0) };
 }
 function renderTotals() {
@@ -579,8 +564,7 @@ function manualScan() {
     }
   }
   if (!hit) {
-    if (cashArmed) { cashCount++; showOk(`LOADED — CASH · ${cashCount} today`); }
-    else { showErr('Not on this truck'); }
+    showErr('Not on this truck');
   }
   renderAll();
 }
@@ -589,13 +573,6 @@ function toggleArm() {
   document.getElementById('scanCard').classList.toggle('armed', armed);
   document.getElementById('scanSub').textContent = armed ? 'WAITING FOR TAG — hold the tyre to the reader' : 'Scanner off';
   document.getElementById('armBtn').textContent = armed ? 'Stop' : 'Arm';
-}
-function toggleCash() {
-  cashArmed = !cashArmed;
-  document.getElementById('cashCard').classList.toggle('armed', cashArmed);
-  document.getElementById('cashLabel').textContent = cashArmed
-    ? `CASH MODE ARMED · ${cashCount} today — tap to stop`
-    : 'CASH — tap to arm (accept-anything, rides the IBT)';
 }
 function askRemove(id) {
   removeTarget = id;
