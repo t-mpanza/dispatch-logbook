@@ -10,6 +10,7 @@ import '../../data/services/appsync_manifest_service.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/document_number.dart';
+import '../../dispatch/domain/ibt_scan_engine.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
@@ -151,14 +152,17 @@ class _TruckScreenState extends State<TruckScreen>
     if (specs.isEmpty || _resolving) return;
     setState(() => _resolving = true);
     final results = <_StageResult>[];
+    final staged = <StagedDoc>[];
     await Future.wait([
-      for (final (stream, no) in specs) _stageOne(stream, no, results),
+      for (final (stream, no) in specs) _stageOne(stream, no, results, staged),
     ]);
     if (!mounted) return;
     setState(() {
       _results
         ..clear()
         ..addAll(results);
+      // All mutations happen here, once — no mid-build list races.
+      _docs.addAll(staged);
       _resolving = false;
       for (final row in _docRows) {
         row.controller.clear();
@@ -178,31 +182,39 @@ class _TruckScreenState extends State<TruckScreen>
     DocumentStream stream,
     String documentNo,
     List<_StageResult> results,
+    List<StagedDoc> staged,
   ) async {
     try {
       if (stream == DocumentStream.ibt) {
         final doc = await AppSyncManifestService.fetchIbtDocument(documentNo);
-        final staged = StagedDoc(
+        staged.add(StagedDoc(
           stream: stream,
           documentNo: doc.documentNo,
           lines: doc.lineItems,
-        );
-        _docs.add(staged);
+        ));
         _recent.insert(0, doc.documentNo);
         results.add(_StageResult(documentNo, ok: true));
       } else {
+        // M2: AMS documents ride the `inv` key — the app-05 quirk,
+        // CONFIRMED from the decoded loader.
         final slips = await DispatchApi.fetchDeliverySlips(
-          inv: stream == DocumentStream.inv ? documentNo : '',
+          inv: (stream == DocumentStream.inv ||
+                  stream == DocumentStream.amsInv)
+              ? documentNo
+              : '',
           dibt: stream == DocumentStream.dibt ? documentNo : '',
         );
-        final staged = StagedDoc(
+        staged.add(StagedDoc(
           stream: stream,
           documentNo: documentNo,
           slips: slips,
-        );
-        _docs.add(staged);
+        ));
         _recent.insert(0, documentNo);
-        results.add(_StageResult(documentNo, ok: true, customer: _firstCustomer(slips)));
+        results.add(_StageResult(
+          documentNo,
+          ok: true,
+          customer: _firstCustomer(slips),
+        ));
       }
     } on Exception catch (e) {
       final m = e.toString().toLowerCase();
@@ -246,7 +258,7 @@ class _TruckScreenState extends State<TruckScreen>
     );
     if (confirmed != true || !mounted) return;
     setState(() {
-      _docs.removeWhere((d) => d.documentNo == doc.documentNo);
+      _docs.removeWhere((d) => identical(d, doc));
       _open.remove(doc.documentNo);
     });
     AppHaptics.medium();
@@ -283,22 +295,36 @@ class _TruckScreenState extends State<TruckScreen>
     if (mounted) setState(() => _scanArmed = false);
   }
 
-  String get _operatorNotFoundMessage => _operatorName == null
-      ? 'Set the despatcher name in Settings'
-      : 'Operator $_operatorName not found';
+  String? _operatorFailure;
+
+  String get _operatorBanner => switch (_operatorFailure) {
+        'missing' => 'Set the despatcher name in Settings',
+        'network' => 'Connection failed — operator lookup',
+        _ => 'Operator $_operatorName not found',
+      };
 
   Future<int?> _resolveOperator() async {
     if (_operatorId != null) return _operatorId;
     final settings = SettingsRepository();
     await settings.loadSettings();
     final name = settings.despatcherName.trim();
-    if (name.isEmpty) return null;
+    if (name.isEmpty) {
+      _operatorFailure = 'missing';
+      return null;
+    }
     _operatorName = name;
     try {
       final id = await IbtScanApi.resolveOperatorId(operatorName: name);
-      _operatorId = id;
-      return id;
+      if (id != null) {
+        _operatorId = id;
+        _operatorFailure = null;
+        return id;
+      }
+      _operatorFailure = 'notFound';
+      return null;
     } on Exception {
+      // M5: never cache a network failure — retry on the next scan.
+      _operatorFailure = 'network';
       return null;
     }
   }
@@ -330,7 +356,7 @@ class _TruckScreenState extends State<TruckScreen>
       if (operatorId == null) {
         ScanSounds.error();
         AppHaptics.error();
-        _showBanner(_operatorNotFoundMessage, false);
+        _showBanner(_operatorBanner, false);
         return;
       }
 
@@ -396,6 +422,17 @@ class _TruckScreenState extends State<TruckScreen>
       return;
     }
 
+    // C3/RV3 + the offload-anywhere field rule: a tyre already loaded on
+    // ANOTHER truck must never silently load — fail loud and offer the
+    // offload window instead.
+    final foreignReg = (tyre.previousReg ?? '').trim().toUpperCase();
+    if (tyre.isLoaded && foreignReg.isNotEmpty && foreignReg != _reg) {
+      ScanSounds.error();
+      AppHaptics.error();
+      await _promptUnload(tyre, operatorId);
+      return;
+    }
+
     // Membership routing — invoices/DIBTs first (exact uid), then IBT
     // lines by size+rubber with capacity.
     for (final doc in _docs.where((d) => !d.isIbt)) {
@@ -404,15 +441,19 @@ class _TruckScreenState extends State<TruckScreen>
         return;
       }
     }
-    for (final doc in _docs.where((d) => d.isIbt)) {
-      for (final line in doc.lines) {
-        final fits = line.sizeId != null &&
-            line.rubberId != null &&
-            line.sizeId == tyre.sizeId &&
-            line.rubberId == tyre.rubberId;
-        if (fits && line.loadedQuantity < line.targetTotal) {
-          await _commitLoad(tyre, doc, operatorId);
-          return;
+    // C4: the reference IBT contract's hard gate — only Client Retread
+    // tyres may ever commit to an IBT line.
+    if (IbtScanEngine.isStocksJob(tyre.job)) {
+      for (final doc in _docs.where((d) => d.isIbt)) {
+        for (final line in doc.lines) {
+          final fits = line.sizeId != null &&
+              line.rubberId != null &&
+              line.sizeId == tyre.sizeId &&
+              line.rubberId == tyre.rubberId;
+          if (fits && line.loadedQuantity < line.targetTotal) {
+            await _commitLoad(tyre, doc, operatorId);
+            return;
+          }
         }
       }
     }
@@ -557,7 +598,18 @@ class _TruckScreenState extends State<TruckScreen>
     setState(() {
       _sessionUids.remove(tyre.uid!);
       for (final d in _docs) {
-        if (d.isIbt) continue;
+        if (d.isIbt) {
+          // M3: the matching capacity line goes back down too.
+          for (final l in d.lines) {
+            if (l.sizeId == tyre.sizeId && l.rubberId == tyre.rubberId) {
+              d.lines[d.lines.indexOf(l)] = l.copyWith(
+                loadedQuantity:
+                    l.loadedQuantity > 0 ? l.loadedQuantity - 1 : 0,
+              );
+            }
+          }
+          continue;
+        }
         for (final s in d.slips) {
           if (s.uid == tyre.uid) {
             d.slips[d.slips.indexOf(s)] = s.copyWith(loaded: 0);
@@ -693,7 +745,9 @@ class _TruckScreenState extends State<TruckScreen>
               Padding(
                 padding: const EdgeInsets.only(bottom: 4, left: 4),
                 child: Text(
-                  total > 0 ? '/ $total loaded' : 'loaded',
+                  total > 0
+                      ? '/ $total loaded${_target > 0 ? ' · target $_target' : ''}'
+                      : (_target > 0 ? '/ $_target target' : 'loaded'),
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -840,6 +894,7 @@ class _TruckScreenState extends State<TruckScreen>
   Future<void> _stageRecent(String no) async {
     setState(() => _resolving = true);
     final results = <_StageResult>[];
+    final staged = <StagedDoc>[];
     StagedDoc? doc;
     for (final d in _docs) {
       if (d.documentNo == no) {
@@ -852,7 +907,7 @@ class _TruckScreenState extends State<TruckScreen>
         (s) => no.startsWith(s.code),
         orElse: () => DocumentStream.inv,
       );
-      await _stageOne(stream, no, results);
+      await _stageOne(stream, no, results, staged);
     } else {
       results.add(_StageResult(no, ok: false, notFound: false, duplicate: true));
     }
@@ -861,6 +916,7 @@ class _TruckScreenState extends State<TruckScreen>
       _results
         ..clear()
         ..addAll(results);
+      _docs.addAll(staged);
       _resolving = false;
     });
   }
@@ -1126,6 +1182,13 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   Future<void> _submitManualSlip() async {
+    // N5: manual entry respects the REG guard exactly like the Arm button.
+    if (_reg.isEmpty) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Set the truck REG first', false);
+      return;
+    }
     final slip = int.tryParse(_slipController.text.trim());
     _slipController.clear();
     if (slip == null || _scanBusy) return;
@@ -1133,21 +1196,34 @@ class _TruckScreenState extends State<TruckScreen>
     try {
       final operatorId = await _resolveOperator();
       if (operatorId == null) {
-        _showBanner(_operatorNotFoundMessage, false);
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(_operatorBanner, false);
         return;
       }
       SlipTyre? tyre;
       try {
         tyre = await DispatchApi.fetchTyreBySlipNumber(slip);
       } catch (_) {
+        ScanSounds.error();
+        AppHaptics.error();
         _showBanner('Connection failed — try again', false);
         return;
       }
       if (tyre == null) {
+        ScanSounds.error();
+        AppHaptics.error();
         _showBanner('Tyre Not Found', false);
         return;
       }
-      await _processTyre(tyre, operatorId);
+      try {
+        await _processTyre(tyre, operatorId);
+      } catch (e) {
+        debugPrint('Manual slip pipeline error: $e');
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Scan failed — try again', false);
+      }
     } finally {
       if (mounted) setState(() => _scanBusy = false);
     }
@@ -1501,12 +1577,32 @@ class _TruckScreenState extends State<TruckScreen>
     if (operatorId == null) {
       ScanSounds.error();
       AppHaptics.error();
-      _showBanner(_operatorNotFoundMessage, false);
+      _showBanner(_operatorBanner, false);
       return;
     }
     if (!mounted) return;
+    // M4: the manual path runs the same guards as a scan.
+    if (tyre.isDump) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('This tyre is dumped', false);
+      return;
+    }
+    final foreignReg = (tyre.previousReg ?? '').trim().toUpperCase();
+    if (tyre.isLoaded && foreignReg.isNotEmpty && foreignReg != _reg) {
+      ScanSounds.error();
+      AppHaptics.error();
+      await _promptUnload(tyre, operatorId);
+      return;
+    }
     if (tyre.isLoaded) {
       await _promptUnload(tyre, operatorId);
+      return;
+    }
+    if (doc.isIbt && !IbtScanEngine.isStocksJob(tyre.job)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Not a stocks tyre — cannot load to IBT', false);
       return;
     }
     final confirmed = await showDialog<bool>(

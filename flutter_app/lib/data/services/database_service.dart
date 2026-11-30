@@ -163,6 +163,11 @@ class DatabaseService {
             'CREATE INDEX IF NOT EXISTS idx_scan_logs_pushed ON scan_logs(pushed)',
           );
         }
+        // DB1: schema versions 7-9 are intentionally ABSENT. They were
+        // created by the failed 3.9.x line (staged_documents v7,
+        // cash_scans v8, the v9 baseline bump) and were dropped in the
+        // v4.0.0 reset. The device database jumps straight to 10 — no
+        // migration of those tables is wanted or needed.
         if (oldVersion < 10) {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS diagnostics (

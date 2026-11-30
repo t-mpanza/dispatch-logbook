@@ -51,6 +51,7 @@ class IbtScanApi {
       'https://w2jsgqhlgngcfn3d27xvl2r6iq.appsync-api.eu-central-1.amazonaws.com/graphql';
 
   static int? _cachedOperatorId;
+  static String? _cachedOperatorName;
 
   /// Resolve the fixed operator's idFactory_Personnel once per process.
   ///
@@ -106,11 +107,14 @@ class IbtScanApi {
   /// the LEGACY fallback keeps the pre-existing screens working exactly
   /// as before (no destructive changes during the transition).
   static Future<int?> resolveOperatorId({String? operatorName}) async {
-    if (_cachedOperatorId != null) return _cachedOperatorId;
-
     final name = (operatorName ?? '').trim().isEmpty
         ? 'Theolus Mpanza'
         : operatorName!.trim();
+    // M1: the cache is keyed by NAME — changing the operator in Settings
+    // mid-session resolves the new person instead of returning a stale id.
+    if (_cachedOperatorId != null && _cachedOperatorName == name) {
+      return _cachedOperatorId;
+    }
     final tokens = name
         .toLowerCase()
         .split(RegExp(r'\s+'))
@@ -137,6 +141,7 @@ class IbtScanApi {
     final selected = selectOperatorId(rows, name);
     if (selected != null) {
       _cachedOperatorId = selected;
+      _cachedOperatorName = name;
       return selected;
     }
 
@@ -158,6 +163,7 @@ class IbtScanApi {
           : jsonInt(poolRows.first['idFactory_Personnel']);
       if (id != null) {
         _cachedOperatorId = id;
+        _cachedOperatorName = name;
         return id;
       }
     } catch (_) {}

@@ -14,6 +14,9 @@ create table if not exists public.error_logs (
 
 alter table public.error_logs enable row level security;
 
+-- INSERT is for the app only (same pattern as scan_logs). Reads happen
+-- via the Supabase dashboard / SQL editor (service-role) — the dev team
+-- queries this table there; no SELECT policy is granted to app users.
 create policy "error_logs_insert_authenticated"
   on public.error_logs
   for insert

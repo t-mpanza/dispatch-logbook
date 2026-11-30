@@ -43,7 +43,11 @@ class DiagnosticsService {
         message: error.toString(),
         stack: stack.toString(),
       ));
-      return false; // keep the default behaviour
+      // Per the dart:ui API doc: return TRUE = handled (engine stays
+      // quiet); return FALSE = NOT handled, and the platform's fallback
+      // crash reporting runs. We record AND return false so the default
+      // crash behaviour is preserved.
+      return false;
     };
   }
 
@@ -63,9 +67,9 @@ class DiagnosticsService {
         source: source,
         message: message,
         stack: stack,
-        context: context == null
-            ? null
-            : (context is String ? context : jsonEncode(context)),
+        // DB2: the context column is ALWAYS a JSON string — a plain
+        // string becomes a JSON string literal, unambiguous downstream.
+        context: context == null ? null : jsonEncode(context),
       );
       _scheduleFlush();
     } catch (e) {
@@ -104,7 +108,7 @@ class DiagnosticsService {
     _flushing = true;
     try {
       final userId = await SupabaseService.getUserId();
-      if (userId == null) return;
+      if (userId == null) return; // offline — pruning still runs below
       final client = SupabaseService.client;
 
       for (var round = 0; round < 10; round++) {
@@ -136,11 +140,17 @@ class DiagnosticsService {
           break;
         }
       }
-      await DatabaseService.pruneDiagnostics();
     } catch (e) {
       debugPrint('DiagnosticsService: flush failed: $e');
     } finally {
       _flushing = false;
+      // D1: prune ALWAYS runs — an offline day must not grow the local
+      // diagnostics table without bound.
+      try {
+        await DatabaseService.pruneDiagnostics();
+      } catch (e) {
+        debugPrint('DiagnosticsService: prune failed: $e');
+      }
     }
   }
 
