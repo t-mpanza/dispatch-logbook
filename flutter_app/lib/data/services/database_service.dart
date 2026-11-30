@@ -20,7 +20,7 @@ class DatabaseService {
       path,
       // v4.0.0 baseline: schema version stays ABOVE the v8 databases
       // the 3.9.x builds created, so devices roll back without data loss.
-      version: 9,
+      version: 10,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE entries (
@@ -100,6 +100,18 @@ class DatabaseService {
             pushed INTEGER NOT NULL DEFAULT 0
           )
         ''');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS diagnostics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            severity TEXT NOT NULL,
+            source TEXT,
+            message TEXT NOT NULL,
+            stack TEXT,
+            context TEXT,
+            pushed INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -150,6 +162,20 @@ class DatabaseService {
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_scan_logs_pushed ON scan_logs(pushed)',
           );
+        }
+        if (oldVersion < 10) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS diagnostics (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              at INTEGER NOT NULL,
+              severity TEXT NOT NULL,
+              source TEXT,
+              message TEXT NOT NULL,
+              stack TEXT,
+              context TEXT,
+              pushed INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
         }
       },
     );
@@ -451,6 +477,73 @@ class DatabaseService {
         'at': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // ── Diagnostics (error pipeline) ───────────────────────────────────────
+
+  static Future<int> insertDiagnostic({
+    required int at,
+    required String severity,
+    String? source,
+    required String message,
+    String? stack,
+    String? context,
+  }) async {
+    final db = await database;
+    return db.insert('diagnostics', {
+      'at': at,
+      'severity': severity,
+      'source': source,
+      'message': message,
+      'stack': stack,
+      'context': context,
+      'pushed': 0,
+    });
+  }
+
+  static Future<List<Map<String, Object?>>> unpushedDiagnostics() async {
+    final db = await database;
+    return db.query(
+      'diagnostics',
+      where: 'pushed = 0',
+      orderBy: 'at ASC',
+      limit: 100,
+    );
+  }
+
+  static Future<void> markDiagnosticsPushed(List<int> ids) async {
+    final db = await database;
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    await db.rawUpdate(
+      'UPDATE diagnostics SET pushed = 1 WHERE id IN ($placeholders)',
+      ids,
+    );
+  }
+
+  static Future<List<Map<String, Object?>>> listDiagnostics({
+    int limit = 100,
+  }) async {
+    final db = await database;
+    return db.query(
+      'diagnostics',
+      orderBy: 'at DESC',
+      limit: limit,
+    );
+  }
+
+  static Future<void> clearDiagnostics() async {
+    final db = await database;
+    await db.delete('diagnostics');
+  }
+
+  /// Keep the last [keep] pushed rows; drop the rest.
+  static Future<void> pruneDiagnostics({int keep = 500}) async {
+    final db = await database;
+    await db.rawDelete(
+      'DELETE FROM diagnostics WHERE pushed = 1 AND id NOT IN '
+      '(SELECT id FROM diagnostics ORDER BY at DESC LIMIT ?)',
+      [keep],
     );
   }
 }

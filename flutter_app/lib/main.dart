@@ -8,6 +8,7 @@ import 'core/theme/app_theme.dart';
 import 'data/repositories/entry_repository.dart';
 import 'data/repositories/settings_repository.dart';
 import 'data/services/database_service.dart';
+import 'data/services/diagnostics_service.dart';
 import 'data/services/migration_service.dart';
 import 'data/services/notification_service.dart';
 import 'data/services/supabase_service.dart';
@@ -21,6 +22,9 @@ import 'presentation/dispatch/dispatch_lookup_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Capture detailed, useful errors from the very first frame — they land
+  // in Settings → Diagnostics and ship to Supabase error_logs.
+  DiagnosticsService.install();
   if (Platform.isWindows || Platform.isLinux) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;

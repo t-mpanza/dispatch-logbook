@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../data/services/appsync_manifest_service.dart';
 import '../data/services/aws_auto_login_service.dart';
+import '../data/services/diagnostics_service.dart';
 import '../data/services/scan_log_service.dart';
 import 'domain/document_number.dart';
 import 'models/json_helpers.dart';
@@ -258,6 +259,14 @@ class IbtScanApi {
     try {
       data = await _post(query: mutation, variables: variables);
     } on ScanCommitException catch (e) {
+      unawaited(
+        DiagnosticsService.record(
+          severity: 'error',
+          source: 'scan_commit',
+          message: 'Scan commit failed: ${e.message}',
+          context: {'screen': screen, 'uid': uid, 'document_no': documentNo},
+        ),
+      );
       unawaited(
         ScanLogService.log(
           screen: screen,

@@ -15,6 +15,7 @@ import '../../data/services/update_service.dart';
 import '../widgets/aws_auth_dialog.dart';
 import '../widgets/ui_kit.dart';
 import '../widgets/update_dialog.dart';
+import 'diagnostics_screen.dart';
 import '../widgets/welcome_sheet.dart';
 
 /// One place for account, cloud and app care. Kept out of the working flow
@@ -640,6 +641,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 2),
                       Text(
                         'Look for a newer release on GitHub',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.dynamicTextMuted(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          AppCard(
+            onTap: () {
+              AppHaptics.light();
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const DiagnosticsScreen(),
+                ),
+              );
+            },
+            child: Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: AppColors.error.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.bug_report_rounded,
+                    color: AppColors.error,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Diagnostics',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.dynamicTextPrimary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Errors captured on this device — view, send, share',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.dynamicTextMuted(context),

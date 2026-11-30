@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-020 · 2026-11-30 · main agent · diagnostics pipeline (v4.0.1) — errors captured and sent
+- Did: detailed, useful error capture: DiagnosticsService.install() hooks FlutterError.onError + PlatformDispatcher.onError (records AND keeps default reporting); scan-commit exceptions recorded with context (screen/uid/document). SQLite v10 `diagnostics` table (local-first, offline-safe) + debounced batch flush to Supabase `error_logs` (migration 20261130000000_error_logs.sql — APPLY MANUALLY to the project or via supabase CLI). Settings → Diagnostics screen: list with severity dots, expandable stack/context, SEND NOW, SHARE (text export), CLEAR.
+- Evidence: 241 default tests green (4 new); analyze clean.
+- Next: Sir Kiddow applies the supabase migration (or confirms CLI); prototype corrections → Flutter truck screen.
+
 ### S-019 · 2026-11-30 · main agent · truck-screen HTML prototype (Sir Kiddow's review copy)
 - Did: full browsable HTML mockup of the truck screen per Sir Kiddow's corrections: accordion sections as the ORGANIZING principle (closed by default, open on tap); invoice/DIBT tyres as 2-col blocks showing slip/make/serial/pattern + loaded colouring + D badge; IBT as capacity lines (not tyres); type+digits CC/BCC staging with customer chips; truck total (loaded/expected/left + progress); scan card + manual slip entry + cash arm; persistent error banner / auto-dismiss success; modals for truck details, OFFLOAD, REMOVE DOCUMENT — full simulated flows (stage, scan, load/unload, cash, remove) with demo data.
 - Evidence: design/truck-screen-prototype.html (committed; JS syntax-checked).
