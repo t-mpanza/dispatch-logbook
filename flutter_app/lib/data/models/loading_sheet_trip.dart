@@ -19,6 +19,10 @@ class LoadingSheetTrip {
   final int createdAt;
   final List<IbtDocument>? ibtDocuments;
 
+  /// Persisted INV/DIBT staged documents for the truck screen — a JSON
+  /// string of [{stream, documentNo, customer, slips:[SlipTyre...]}].
+  final String? manifestJson;
+
   const LoadingSheetTrip({
     required this.id,
     this.entryId,
@@ -36,6 +40,7 @@ class LoadingSheetTrip {
     this.isManual = false,
     required this.createdAt,
     this.ibtDocuments,
+    this.manifestJson,
   });
 
   bool get hasIbtDocuments => ibtDocuments != null && ibtDocuments!.isNotEmpty;
@@ -117,6 +122,8 @@ class LoadingSheetTrip {
     int? createdAt,
     List<IbtDocument>? ibtDocuments,
     bool clearIbtDocuments = false,
+    String? manifestJson,
+    bool clearManifestJson = false,
   }) {
     return LoadingSheetTrip(
       id: id ?? this.id,
@@ -139,6 +146,9 @@ class LoadingSheetTrip {
       ibtDocuments: clearIbtDocuments
           ? null
           : (ibtDocuments ?? this.ibtDocuments),
+      manifestJson: clearManifestJson
+          ? null
+          : (manifestJson ?? this.manifestJson),
     );
   }
 
@@ -160,6 +170,7 @@ class LoadingSheetTrip {
       'isManual': isManual ? 1 : 0,
       'createdAt': createdAt,
       'ibtDocuments': ibtDocuments?.map((e) => e.toMap()).toList(),
+      'manifestJson': manifestJson,
     };
   }
 
@@ -183,6 +194,7 @@ class LoadingSheetTrip {
     return LoadingSheetTrip(
       id: map['id']?.toString() ?? '',
       entryId: map['entryId']?.toString(),
+      manifestJson: map['manifestJson']?.toString(),
       reg: (map['reg']?.toString() ?? '').toUpperCase(),
       driverName: map['driverName']?.toString() ?? '',
       tripId: map['tripId']?.toString() ?? '',

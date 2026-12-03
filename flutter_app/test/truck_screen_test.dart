@@ -1,4 +1,5 @@
 import 'package:dispatch_diary/core/utils/scan_sounds.dart';
+import 'package:dispatch_diary/data/repositories/entry_repository.dart';
 import 'package:dispatch_diary/data/models/ibt_manifest.dart';
 import 'package:dispatch_diary/dispatch/domain/document_number.dart';
 import 'package:dispatch_diary/dispatch/models/slip_tyre.dart';
@@ -63,11 +64,12 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester, {
     List<StagedDoc> docs = const [],
+    String? entryId,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 2800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
-      home: TruckScreen(initialDocs: docs),
+      home: TruckScreen(initialDocs: docs, entryId: entryId),
     ));
     await Future<void>.delayed(const Duration(milliseconds: 300));
     await tester.pump();
@@ -77,7 +79,7 @@ void main() {
       (tester) async {
     await tester.runAsync(() async {
       await pumpScreen(tester);
-      expect(find.text('TRUCK TOTAL'), findsOneWidget);
+      expect(find.textContaining('LEFT'), findsWidgets);
       expect(find.text('STAGE DOCUMENTS'), findsOneWidget);
       expect(find.text('SCAN'), findsWidgets);
       expect(find.textContaining('No documents staged'), findsOneWidget);
@@ -139,6 +141,49 @@ void main() {
       // The number may remain only as a historical RECENT chip.
       expect(find.text('REMOVE DOCUMENT'), findsNothing);
       expect(find.textContaining('No documents staged'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('PERSISTENCE: truck survives restart and feeds the day sheet',
+      (tester) async {
+    await tester.runAsync(() async {
+      // Open with staged docs, set the truck details → entry is created.
+      await pumpScreen(tester, docs: [dibtDoc()]);
+      await tester.tap(find.text('TRUCK'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'REG NUMBER'),
+        'HW72JS',
+      );
+      final saveButton = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('SAVE'),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      saveButton.onPressed!();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      // The truck entry exists, tagged truck, with the trip carrying the
+      // manifest and the tally.
+      final id = await TruckScreen.findTodaysTruckEntryId();
+      expect(id, isNotNull);
+      final entry = await EntryRepository().getEntryById(id!);
+      expect(entry!.tags, contains('truck'));
+      final trip = entry.loadingSheetTrips!.first;
+      expect(trip.reg, 'HW72JS');
+      expect(trip.quantityLoaded, 1); // the one loaded tyre in the fixture
+      expect(trip.manifestJson, isNotNull);
+
+      // Re-open — the session restores from the entry.
+      await pumpScreen(tester, docs: const [], entryId: id);
+      expect(find.text('DIBT0179154'), findsWidgets);
+      expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
+      // Header + banner both carry the REG.
+      expect(find.textContaining('HW72JS'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

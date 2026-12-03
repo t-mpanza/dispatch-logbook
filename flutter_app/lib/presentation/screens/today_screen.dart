@@ -171,12 +171,15 @@ class _TodayScreenState extends State<TodayScreen> {
                                   ),
                                 );
                               },
-                              onTruck: () {
+                              onTruck: () async {
                                 AppHaptics.light();
+                                final id = await TruckScreen
+                                    .findTodaysTruckEntryId();
+                                if (!context.mounted) return;
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (_) => const TruckScreen(),
+                                    builder: (_) => TruckScreen(entryId: id),
                                   ),
                                 );
                               },

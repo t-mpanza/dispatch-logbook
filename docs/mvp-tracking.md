@@ -36,9 +36,9 @@ rules supersede the 3.9.x line wherever they differ:
 | RV2 | **The truck is the unit.** While a truck is active, a tyre on ANY of its documents scans silently under the right document — invoices, DIBTs, IBTs, rejects. NO "Switch Active Context?" dialogue, no per-document toggling. |
 | RV3 | **Cross-truck tyres never silently load.** A tyre on a different truck fails loud (or opens the unload window when already loaded — the offload-anywhere field rule). |
 | RV4 | **The unload/offload dialogue is KEPT** (yes/no confirm before reverting). |
-| RV5 | **Three type-specific commits** — createDispatchDeliveryINV_V2 / DIBT_V2 / IBT_V2, chosen by the document's stream. |
-| RV6 | **Offload = undoDispatchDelivery(slip_id)** (the original's real unload), falling back to `loaded: 0` on the commit where slip_id is unknown. |
-| RV7 | **getTruckLoad(registration) hydrates the truck** — manifests with `loaded` per slip for invoices/DIBTs AND IBT line tyres; pre-scanned tyres render scanned. |
+| RV5 | **ONE commit mutation** — createDispatchDeliveryINV_V2 — `document_no` carries the stream (LIVE-INTROSPECTED 2026-12-03: no DIBT_V2/IBT_V2/undo/slip_id exist on production; the v3 report's three-mutation SDL was MOCK-derived — corrected). |
+| RV6 | **Offload = `loaded: 0`** on the same mutation (the app-05 contract; undoDispatchDelivery does not exist live). |
+| RV7 | **No truck read-back** — getTruckLoad does not exist live (mock-derived, removed). Pre-scanned state = per-slip `loaded` from the staged manifests; truck state persists locally in the Entry (see S-023). |
 | RV8 | **Rejects** gate `reject_accepted == 1`, commit `document_no: "REJECTS"` via the INV mutation (original contract; resolves Q1). |
 | RV9 | Existing field rules stand: error banners persist, offload-anywhere, cash rides the attached IBT, duplicate-document refusal, slip numbers over UIDs, haptics/sounds binary. |
 
@@ -126,6 +126,11 @@ Format (append-only, newest at top):
 - Status flips: P1 PLANNED → IN PROGRESS
 - Next: what the following session starts with
 ```
+
+### S-023 · 2026-12-03 · main agent · v4.0.4 — scan fixed to live truth + truck persistence + compact UI
+- Did: (1) Device report — every scan failing (truck + stocks/IBT). Live-introspected: the backend has ONE commit mutation (createDispatchDeliveryINV_V2, input uid/personnel_id/registration/document_no/location_id/loaded) — NO slip_id, NO DIBT_V2/IBT_V2, NO undoDispatchDelivery, NO getTruckLoad. The v3-report contract was mock-derived; the shipped slip_id + per-stream commits broke EVERY scan (the FieldUndefined class of bug we hit before). Reverted the commit layer to the app-05 live contract; mock-schema layer removed; tests now pin the live surface. (2) TRUCK PERSISTENCE (Sir Kiddow's design, studied first): the truck screen now owns a real Entry (tag 'truck', day keys today) — every stage/scan/offload/remove/edit persists reg/driver/trip/target, quantityLoaded = the truck total (the sheet's source of truth), IBT docs as trip.ibtDocuments (stocks-screen storage), INV/DIBT docs as a new trip.manifestJson; Today's truck button finds and RESUMES today's truck entry. (3) Compact UI: the verdict banner floats pinned at the bottom (always visible, zero scrolling), the truck total is a slim strip, cards tightened.
+- Evidence: 242 default + 13 live tests green; analyze clean; persistence round-trip widget test.
+- Next: on-device trial; entry-list routing (M6) once proven.
 
 ### S-022 · 2026-11-30 · main agent · external truck-screen audit response (v4.0.3)
 - Did (external audit, 5 CRITICAL / 7 MAJOR / minors): C1 VERIFIED FALSE-POSITIVE — dart:ui doc: onError return false = unhandled → platform fallback reporting RUNS; code was correct, doc comment added citing the API doc. FIXED: C2 staging race (docs mutated only inside setState); C3 cross-truck tyre now fails loud + offload window (RV3 + offload-anywhere); C4 IBT routing requires the Client Retread job gate (IbtScanEngine.isStocksJob); C5 manual slip sounds/haptics on all error paths + protected pipeline; M1 operator cache keyed by name (Settings changes resolve the new person); M2 AMS rides the inv key (CONFIRMED app-05 quirk — not the unproven amsInv response key, documented); M3 offload decrements the IBT capacity line; M4 long-press load runs the same guards (dump/cross-truck/IBT job); M5 network failures never cache the operator id, distinct banner; N2/N3/N4/N5 fixed (target surfaces in the total card, identity-based removal, manual-entry REG guard); D1 prune always runs (offline growth bounded); DB1 v7-9 gap documented; DB2 context always JSON; D2/S1 migration read-access notes. M6 (entry-list routing to TruckScreen) DEFERRED with reason — requires persisted truck state; forcing it now would be a destructive change.

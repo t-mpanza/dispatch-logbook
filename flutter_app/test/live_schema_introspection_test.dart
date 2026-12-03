@@ -39,6 +39,11 @@ void main() {
           name
         }
       }
+      queryType: __type(name: "Query") {
+        fields(includeDeprecated: false) {
+          name
+        }
+      }
     }
     ''';
 
@@ -65,9 +70,18 @@ void main() {
     // ignore: avoid_print
     print('LIVE CreateDispatchDelivery input fields: '
         '${(data['scanType']?['inputFields'] as List<dynamic>?)?.map((f) => f['name']).join(', ')}');
+    final mutationNames = (data['mutationType']?['fields'] as List<dynamic>?)
+        ?.map((f) => f['name'] as String)
+        .toList() ??
+        const <String>[];
     // ignore: avoid_print
-    print('LIVE Mutation has createDispatchDeliveryINV_V2: '
-        '${(data['mutationType']?['fields'] as List<dynamic>?)?.any((f) => f['name'] == 'createDispatchDeliveryINV_V2')}');
+    print('LIVE commit-related mutations: '
+        '${mutationNames.where((n) => n.contains('DispatchDelivery') || n.contains('undoDispatch')).toList()}');
+    final queryNames = ((data['queryType']?['fields'] as List<dynamic>?) ?? const [])
+        .map((f) => f['name'] as String)
+        .toList();
+    // ignore: avoid_print
+    print('LIVE getTruckLoad exists: ${queryNames.contains('getTruckLoad')}');
     expect(data['slipType'], isNotNull);
   });
 }

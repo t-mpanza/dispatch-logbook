@@ -7,7 +7,6 @@ import '../data/services/appsync_manifest_service.dart';
 import '../data/services/aws_auto_login_service.dart';
 import '../data/services/diagnostics_service.dart';
 import '../data/services/scan_log_service.dart';
-import 'domain/document_number.dart';
 import 'models/json_helpers.dart';
 
 /// The `createDispatchDeliveryINV_V2` commit — the scan becomes the system
@@ -178,7 +177,6 @@ class IbtScanApi {
     required String documentNo,
     int loaded = 1,
     int location = locationId,
-    int? slipId,
   }) {
     return {
       'uid': uid,
@@ -187,7 +185,6 @@ class IbtScanApi {
       'document_no': documentNo,
       'loaded': loaded,
       'location_id': location,
-      'slip_id': ?slipId,
     };
   }
 
@@ -203,11 +200,8 @@ class IbtScanApi {
   /// - The backend uses the factory-wide sentinel convention — `0` = no,
   ///   ANY non-zero = yes. A real duplicate scan returned
   ///   `duplicate_scan: 2` (not 1); truthy `!= 0` covers both sentinels.
-  static ScanCommitResult parseCommitResponse(
-    Map<String, dynamic> data, {
-    String key = 'createDispatchDeliveryINV_V2',
-  }) {
-    final row = jsonMapField(data[key]);
+  static ScanCommitResult parseCommitResponse(Map<String, dynamic> data) {
+    final row = jsonMapField(data['createDispatchDeliveryINV_V2']);
 
     final successful = jsonInt(row['successful']) ?? 0;
     final duplicate = jsonInt(row['duplicate_scan']) ?? 0;
@@ -223,39 +217,28 @@ class IbtScanApi {
     return const ScanCommitRejected();
   }
 
-  /// The original scanner's commit mutation per document stream (RV5).
-  /// AMS INV rides `inv` (app-05 quirk); rejects commit as INV with
-  /// document_no "REJECTS" (RV8).
-  static String commitMutationName(DocumentStream stream) {
-    switch (stream) {
-      case DocumentStream.inv:
-      case DocumentStream.amsInv:
-      case DocumentStream.rejects:
-        return 'createDispatchDeliveryINV_V2';
-      case DocumentStream.dibt:
-        return 'createDispatchDeliveryDIBT_V2';
-      case DocumentStream.ibt:
-        return 'createDispatchDeliveryIBT_V2';
-    }
-  }
-
-  /// Commit the scan through the stream's own mutation. Never throws for
-  /// a well-formed rejection. [slipId] rides the payload when known
-  /// (the v3 DispatchDeliveryInput carries it).
+  /// Commit the scan. NEVER throws for a well-formed rejection.
+  ///
+  /// LIVE-VERIFIED (2026-12-03): the production schema has exactly ONE
+  /// commit mutation — `createDispatchDeliveryINV_V2` — with input
+  /// fields `uid, personnel_id, registration, document_no, location_id,
+  /// loaded`. There is NO slip_id, NO DIBT_V2/IBT_V2, NO
+  /// undoDispatchDelivery (those came from the reconstructed v3 app's
+  /// MOCK schema). The document_no carries the stream — the app-05
+  /// contract — and offload is `loaded: 0`. Adding slip_id to the
+  /// mutation broke EVERY scan with a FieldUndefined validation error
+  /// (device report 2026-12-03).
   static Future<ScanCommitResult> commitScan({
     required String uid,
     required String registration,
     required int personnelId,
     required String documentNo,
-    DocumentStream stream = DocumentStream.inv,
-    int? slipId,
     int loaded = 1,
     String screen = 'unknown',
   }) async {
-    final mutationName = commitMutationName(stream);
-    final mutation = '''
-    mutation MyMutation(\$uid: String, \$registration: String, \$personnel_id: Int, \$document_no: String, \$loaded: Int, \$location_id: Int, \$slip_id: Int) {
-      $mutationName($mutationName: {uid: \$uid, registration: \$registration, personnel_id: \$personnel_id, document_no: \$document_no, loaded: \$loaded, location_id: \$location_id, slip_id: \$slip_id}) {
+    const mutation = r'''
+    mutation MyMutation($uid: String, $registration: String, $personnel_id: Int, $document_no: String, $loaded: Int, $location_id: Int) {
+      createDispatchDeliveryINV_V2(createDispatchDeliveryINV_V2: {uid: $uid, registration: $registration, personnel_id: $personnel_id, document_no: $document_no, loaded: $loaded, location_id: $location_id}) {
         successful
         duplicate_scan
         previous_reg
@@ -271,7 +254,6 @@ class IbtScanApi {
       personnelId: personnelId,
       documentNo: documentNo,
       loaded: loaded,
-      slipId: slipId,
     );
 
     unawaited(
@@ -310,7 +292,7 @@ class IbtScanApi {
       rethrow;
     }
 
-    final result = parseCommitResponse(data, key: mutationName);
+    final result = parseCommitResponse(data);
     unawaited(
       ScanLogService.log(
         screen: screen,
@@ -325,29 +307,6 @@ class IbtScanApi {
       ),
     );
     return result;
-  }
-
-  /// The original scanner's real unload (RV6): `undoDispatchDelivery`
-  /// reverts a committed load by slip id. Returns the reverted delivery
-  /// id, or null when the backend refused.
-  static Future<int?> undoDispatchDelivery(int slipId) async {
-    const mutation = r'''
-    mutation MyMutation($slip_id: Int) {
-      undoDispatchDelivery(slip_id: $slip_id) {
-        idDispatch_Delivery_Load
-      }
-    }
-    ''';
-    try {
-      final data = await _post(
-        query: mutation,
-        variables: {'slip_id': slipId},
-      );
-      final row = jsonMapField(data['undoDispatchDelivery']);
-      return jsonInt(row['idDispatch_Delivery_Load']);
-    } on ScanCommitException {
-      return null;
-    }
   }
 
   /// POST with a self-healing session: on auth-flavoured failures the app

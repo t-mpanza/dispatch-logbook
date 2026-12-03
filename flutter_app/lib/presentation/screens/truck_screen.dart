@@ -1,11 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/scan_sounds.dart';
+import '../../data/models/entry.dart';
 import '../../data/models/ibt_manifest.dart';
+import '../../data/models/loading_sheet_trip.dart';
+import '../../core/utils/formatters.dart';
+import '../../core/utils/id_generator.dart';
+import '../../data/repositories/entry_repository.dart';
+import '../../data/services/database_service.dart';
 import '../../data/services/appsync_manifest_service.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../dispatch/dispatch_api.dart';
@@ -21,10 +28,24 @@ import '../../dispatch/models/slip_tyre.dart';
 /// lines; the truck total is always visible; scanning routes silently
 /// across the truck's documents (rules v2 RV1-RV9).
 class TruckScreen extends StatefulWidget {
-  const TruckScreen({super.key, this.initialDocs = const []});
+  const TruckScreen({super.key, this.entryId, this.initialDocs = const []});
+
+  /// The persisted truck entry — the truck survives restarts and feeds
+  /// the day's loading sheet (Sir Kiddow, 2026-12-03).
+  final String? entryId;
 
   /// Test seam only — pre-staged documents for widget tests.
   final List<StagedDoc> initialDocs;
+
+  /// Today's persisted truck entry, if one exists.
+  static Future<String?> findTodaysTruckEntryId() async {
+    final today = AppFormatters.dayKey(DateTime.now());
+    final entries = await DatabaseService.getEntriesByDay(today);
+    for (final e in entries) {
+      if (e.tags.any((t) => t.toLowerCase() == 'truck')) return e.id;
+    }
+    return null;
+  }
 
   @override
   State<TruckScreen> createState() => _TruckScreenState();
@@ -74,6 +95,8 @@ class _TruckScreenState extends State<TruckScreen>
   String _driver = '';
   String _tripId = 'TRUCK';
   int _target = 0;
+  String? _entryId;
+  String _title = '';
 
   bool _resolving = false;
   bool _scanArmed = false;
@@ -91,6 +114,10 @@ class _TruckScreenState extends State<TruckScreen>
     _docs = List.of(widget.initialDocs);
     for (final d in _docs) {
       _recent.add(d.documentNo);
+    }
+    _entryId = widget.entryId;
+    if (_entryId != null) {
+      unawaited(_loadPersisted());
     }
     _scanSub = _nfc.scans.listen(_handleScan);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -120,6 +147,167 @@ class _TruckScreenState extends State<TruckScreen>
       row.controller.dispose();
     }
     super.dispose();
+  }
+
+  // ── Persistence (the stocks screen's lifecycle) ────────────────────────
+
+  Future<void> _loadPersisted() async {
+    final id = _entryId;
+    if (id == null) return;
+    final entry = await EntryRepository().getEntryById(id);
+    if (entry == null || !mounted) return;
+    final trip = _primaryTrip(entry);
+    final restored = <StagedDoc>[];
+    for (final ibt in trip?.ibtDocuments ?? const <IbtDocument>[]) {
+      restored.add(StagedDoc(
+        stream: DocumentStream.ibt,
+        documentNo: ibt.documentNo,
+        lines: ibt.lineItems,
+      ));
+    }
+    final manifest = trip?.manifestJson;
+    if (manifest != null && manifest.isNotEmpty) {
+      try {
+        final list = jsonDecode(manifest) as List<dynamic>;
+        for (final item in list) {
+          final m = item as Map<String, dynamic>;
+          restored.add(StagedDoc(
+            stream: DocumentStream.values.firstWhere(
+              (st) => st.name == m['stream'],
+              orElse: () => DocumentStream.inv,
+            ),
+            documentNo: m['documentNo'] as String,
+            customer: m['customer'] as String?,
+            slips: (m['slips'] as List<dynamic>? ?? const [])
+                .map((e) => SlipTyre.fromJson(e as Map<String, dynamic>))
+                .toList(),
+          ));
+        }
+      } catch (_) {}
+    }
+    setState(() {
+      _docs = restored;
+      _reg = (trip?.reg ?? '').trim().toUpperCase();
+      _driver = (trip?.driverName ?? '').trim();
+      _tripId = (trip?.tripId ?? entry.title).trim().toUpperCase();
+      _target = trip?.targetQuantity ?? 0;
+      _title = entry.title;
+      for (final d in restored) {
+        _recent.add(d.documentNo);
+      }
+    });
+    final total = _truckTotals();
+    _showBanner('Truck resumed — ${total.$1} loaded', true);
+  }
+
+  LoadingSheetTrip? _primaryTrip(Entry? entry) {
+    for (final t in entry?.loadingSheetTrips ?? const <LoadingSheetTrip>[]) {
+      if (!t.isManual) return t;
+    }
+    return null;
+  }
+
+  /// Persist the whole truck: reg/driver/trip/target + the staged
+  /// documents + the running tally — the sheet shows it for the day.
+  Future<void> _persist() async {
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final repo = EntryRepository();
+      Entry? entry;
+      if (_entryId != null) {
+        entry = await repo.getEntryById(_entryId!);
+      }
+      final (loaded, total, _) = _truckTotals();
+
+      final ibtDocs = <IbtDocument>[
+        for (final d in _docs.where((d) => d.isIbt))
+          IbtDocument(documentNo: d.documentNo, total: d.total, lineItems: d.lines),
+      ];
+      final manifest = jsonEncode([
+        for (final d in _docs.where((d) => !d.isIbt))
+          {
+            'stream': d.stream.name,
+            'documentNo': d.documentNo,
+            'customer': d.customer,
+            'slips': d.slips.map((sl) => sl.toJson()).toList(),
+          },
+      ]);
+
+      final tripId = _tripId.isNotEmpty ? _tripId : 'TRUCK';
+      final title = _title.isNotEmpty ? _title : tripId;
+
+      if (entry == null) {
+        final trip = LoadingSheetTrip(
+          id: IdGenerator.generate(),
+          reg: _reg,
+          driverName: _driver,
+          tripId: tripId,
+          quantityLoaded: loaded,
+          targetQuantity: _target > 0 ? _target : null,
+          ibtDocuments: ibtDocs.isEmpty ? null : ibtDocs,
+          manifestJson: manifest,
+          startTime: now,
+          finishTime: now,
+          createdAt: now,
+        );
+        entry = Entry(
+          id: IdGenerator.generate(),
+          title: title,
+          tags: const ['truck'],
+          notes: const [],
+          attachments: const [],
+          loadingSheetTrips: [trip],
+          expectedTotal: total > 0 ? total : null,
+          createdAt: now,
+          updatedAt: now,
+          dayKey: AppFormatters.dayKey(DateTime.now()),
+          monthKey: AppFormatters.monthKey(DateTime.now()),
+          yearKey: AppFormatters.yearKey(DateTime.now()),
+        );
+        _entryId = entry.id;
+        _title = title;
+      } else {
+        final trips = [...?entry.loadingSheetTrips];
+        final idx = trips.indexWhere((t) => !t.isManual);
+        final base = idx >= 0
+            ? trips[idx]
+            : LoadingSheetTrip(
+                id: IdGenerator.generate(),
+                entryId: entry.id,
+                reg: _reg,
+                driverName: _driver,
+                tripId: tripId,
+                quantityLoaded: 0,
+                startTime: now,
+                createdAt: now,
+              );
+        final updated = base.copyWith(
+          entryId: entry.id,
+          reg: _reg,
+          driverName: _driver,
+          tripId: tripId,
+          quantityLoaded: loaded,
+          targetQuantity: _target > 0 ? _target : null,
+          ibtDocuments: ibtDocs.isEmpty ? null : ibtDocs,
+          manifestJson: manifest,
+          startTime: base.startTime ?? now,
+          finishTime: now,
+        );
+        if (idx >= 0) {
+          trips[idx] = updated;
+        } else {
+          trips.add(updated);
+        }
+        entry = entry.copyWith(
+          title: title,
+          loadingSheetTrips: trips,
+          expectedTotal: total > 0 ? total : entry.expectedTotal,
+        );
+      }
+      await repo.saveEntry(entry);
+    } catch (e) {
+      debugPrint('Truck persist failed: $e');
+    }
   }
 
   // ── Banner ────────────────────────────────────────────────────────────
@@ -176,6 +364,7 @@ class _TruckScreenState extends State<TruckScreen>
           : 'Staged $ok · $failed failed — check the chips',
       failed == 0,
     );
+    if (ok > 0) unawaited(_persist());
   }
 
   Future<void> _stageOne(
@@ -263,6 +452,7 @@ class _TruckScreenState extends State<TruckScreen>
     });
     AppHaptics.medium();
     _showBanner('Removed ${doc.documentNo}', true);
+    unawaited(_persist());
   }
 
   // ── Scanning ──────────────────────────────────────────────────────────
@@ -476,8 +666,6 @@ class _TruckScreenState extends State<TruckScreen>
         registration: _reg,
         personnelId: operatorId,
         documentNo: doc.documentNo,
-        stream: doc.stream,
-        slipId: tyre.idSlip,
         screen: 'truck_screen',
       );
     } on ScanCommitException {
@@ -502,6 +690,7 @@ class _TruckScreenState extends State<TruckScreen>
           'LOADED — ${tyre.slipNumber ?? uid} · ${doc.documentNo}',
           true,
         );
+        unawaited(_persist());
       case ScanCommitDuplicate(:final name, :final scanTime):
         ScanSounds.error();
         AppHaptics.error();
@@ -569,21 +758,16 @@ class _TruckScreenState extends State<TruckScreen>
     );
     if (confirmed != true || !mounted) return;
 
-    // RV6 — the original's real unload, with the loaded:0 commit as
-    // fallback when the slip id is unknown.
+    // LIVE TRUTH (2026-12-03): the only unload the backend has is
+    // `loaded: 0` on createDispatchDeliveryINV_V2 (the app-05 contract).
+    // undoDispatchDelivery does not exist on production.
     var undone = false;
-    if (tyre.idSlip != null) {
-      final reverted = await IbtScanApi.undoDispatchDelivery(tyre.idSlip!);
-      undone = reverted != null;
-    }
-    if (!undone && doc != null) {
+    if (doc != null) {
       final result = await IbtScanApi.commitScan(
         uid: tyre.uid!,
         registration: _reg,
         personnelId: operatorId,
         documentNo: doc.documentNo,
-        stream: doc.stream,
-        slipId: tyre.idSlip,
         loaded: 0,
         screen: 'truck_screen',
       );
@@ -620,6 +804,7 @@ class _TruckScreenState extends State<TruckScreen>
     ScanSounds.success();
     AppHaptics.success();
     _showBanner('OFFLOADED — ${doc?.documentNo ?? ''}', true);
+    unawaited(_persist());
   }
 
   StagedDoc? _findDocContaining(String uid) {
@@ -674,36 +859,46 @@ class _TruckScreenState extends State<TruckScreen>
           ),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+      body: Stack(
         children: [
-          _totalCard(context, loaded, total, left, done),
-          const SizedBox(height: 10),
-          _stageCard(context),
-          if (_reg.isEmpty) ...[
-            const SizedBox(height: 10),
-            _regWarning(context),
-          ],
-          const SizedBox(height: 10),
-          _scanCard(context),
-          if (_banner != null) ...[
-            const SizedBox(height: 10),
-            _bannerCard(context),
-          ],
-          const SizedBox(height: 14),
-          for (final doc in _docs) ...[
-            _documentSection(context, doc),
-            const SizedBox(height: 8),
-          ],
-          if (_docs.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Text(
-                'No documents staged.\nPick a type and add the digits above.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 13, color: AppColors.dynamicTextMuted(context)),
-              ),
+          ListView(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 90),
+            children: [
+              _totalCard(context, loaded, total, left, done),
+              const SizedBox(height: 8),
+              _stageCard(context),
+              if (_reg.isEmpty) ...[
+                const SizedBox(height: 8),
+                _regWarning(context),
+              ],
+              const SizedBox(height: 8),
+              _scanCard(context),
+              const SizedBox(height: 10),
+              for (final doc in _docs) ...[
+                _documentSection(context, doc),
+                const SizedBox(height: 8),
+              ],
+              if (_docs.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Text(
+                    'No documents staged.\nPick a type and add the digits above.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.dynamicTextMuted(context)),
+                  ),
+                ),
+            ],
+          ),
+          // The banner floats above the list — the verdict is ALWAYS
+          // visible, no scrolling (Sir Kiddow, 2026-12-03).
+          if (_banner != null)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: _bannerCard(context),
             ),
         ],
       ),
@@ -716,68 +911,40 @@ class _TruckScreenState extends State<TruckScreen>
         ? AppColors.successStrong(context)
         : AppColors.infoStrong(context);
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text('TRUCK TOTAL',
+          Text('$loaded',
               style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 28,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 1.4,
-                  color: AppColors.dynamicTextMuted(context))),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text('$loaded',
-                  style: TextStyle(
-                      fontSize: 40,
-                      fontWeight: FontWeight.w900,
-                      height: 1,
-                      fontFamily: 'monospace',
-                      color: AppColors.dynamicTextPrimary(context))),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4, left: 4),
-                child: Text(
-                  total > 0
-                      ? '/ $total loaded${_target > 0 ? ' · target $_target' : ''}'
-                      : (_target > 0 ? '/ $_target target' : 'loaded'),
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.dynamicTextMuted(context)),
-                ),
-              ),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('$left LEFT',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
-                        color: color)),
-              ),
-            ],
-          ),
-          if (total > 0) ...[
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(5),
-              child: LinearProgressIndicator(
-                value: (loaded / total).clamp(0.0, 1.0),
-                minHeight: 7,
-                backgroundColor: AppColors.dynamicSurfaceSunk(context),
-                valueColor: AlwaysStoppedAnimation<Color>(color),
-              ),
+                  height: 1,
+                  fontFamily: 'monospace',
+                  color: AppColors.dynamicTextPrimary(context))),
+          Padding(
+            padding: const EdgeInsets.only(left: 6, top: 4),
+            child: Text(
+              total > 0
+                  ? '/ $total${_target > 0 ? ' · target $_target' : ''}'
+                  : (_target > 0 ? '/ $_target target' : ''),
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.dynamicTextMuted(context)),
             ),
-          ],
+          ),
+          const Spacer(),
+          Text('$left LEFT',
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  color: color)),
         ],
       ),
     );
@@ -785,10 +952,10 @@ class _TruckScreenState extends State<TruckScreen>
 
   Widget _stageCard(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -1635,6 +1802,7 @@ class _TruckScreenState extends State<TruckScreen>
     final reg = TextEditingController(text: _reg);
     final driver = TextEditingController(text: _driver);
     final tripId = TextEditingController(text: _tripId);
+    final title = TextEditingController(text: _title);
     final target = TextEditingController(
         text: _target > 0 ? '$_target' : '');
     final saved = await showModalBottomSheet<bool>(
@@ -1685,6 +1853,12 @@ class _TruckScreenState extends State<TruckScreen>
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                       labelText: 'TARGET (0 = none)', isDense: true)),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: title,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                      labelText: 'ENTRY TITLE', isDense: true)),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
@@ -1709,13 +1883,16 @@ class _TruckScreenState extends State<TruckScreen>
       _driver = driver.text.trim();
       _tripId = tripId.text.trim().isEmpty ? 'TRUCK' : tripId.text.trim();
       _target = int.tryParse(target.text.trim()) ?? 0;
+      _title = title.text.trim();
     });
     reg.dispose();
     driver.dispose();
     tripId.dispose();
     target.dispose();
+    title.dispose();
     AppHaptics.success();
     _showBanner('Truck updated — $_reg · $_driver', true);
+    unawaited(_persist());
   }
 }
 
