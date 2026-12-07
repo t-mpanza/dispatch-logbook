@@ -20,7 +20,7 @@ import '../widgets/welcome_sheet.dart';
 import 'day_screen.dart';
 import 'new_entry_screen.dart';
 import 'settings_screen.dart';
-import 'truck_screen.dart';
+import 'trucks_screen.dart';
 
 /// Home: the day at a glance. Greeting, headline numbers, quick actions and
 /// today's activity — everything a despatch worker needs first.
@@ -171,15 +171,12 @@ class _TodayScreenState extends State<TodayScreen> {
                                   ),
                                 );
                               },
-                              onTruck: () async {
+                              onTruck: () {
                                 AppHaptics.light();
-                                final id = await TruckScreen
-                                    .findTodaysTruckEntryId();
-                                if (!context.mounted) return;
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (_) => TruckScreen(entryId: id),
+                                    builder: (_) => const TrucksScreen(),
                                   ),
                                 );
                               },

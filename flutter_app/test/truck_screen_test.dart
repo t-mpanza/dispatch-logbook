@@ -1,11 +1,14 @@
 import 'package:dispatch_diary/core/utils/scan_sounds.dart';
+import 'package:dispatch_diary/core/utils/formatters.dart';
 import 'package:dispatch_diary/data/repositories/entry_repository.dart';
+import 'package:dispatch_diary/data/services/database_service.dart';
 import 'package:dispatch_diary/data/models/ibt_manifest.dart';
 import 'package:dispatch_diary/dispatch/domain/document_number.dart';
 import 'package:dispatch_diary/dispatch/models/slip_tyre.dart';
 import 'package:dispatch_diary/presentation/screens/truck_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -68,8 +71,11 @@ void main() {
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 2800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MaterialApp(
-      home: TruckScreen(initialDocs: docs, entryId: entryId),
+    await tester.pumpWidget(ChangeNotifierProvider<EntryRepository>(
+      create: (_) => EntryRepository(),
+      child: MaterialApp(
+        home: TruckScreen(initialDocs: docs, entryId: entryId),
+      ),
     ));
     await Future<void>.delayed(const Duration(milliseconds: 300));
     await tester.pump();
@@ -169,17 +175,21 @@ void main() {
 
       // The truck entry exists, tagged truck, with the trip carrying the
       // manifest and the tally.
-      final id = await TruckScreen.findTodaysTruckEntryId();
-      expect(id, isNotNull);
-      final entry = await EntryRepository().getEntryById(id!);
-      expect(entry!.tags, contains('truck'));
+      final today = AppFormatters.dayKey(DateTime.now());
+      final entries = await DatabaseService.getEntriesByDay(today);
+      final truckEntry = entries
+          .where((e) => e.tags.any((t) => t.toLowerCase() == 'truck'))
+          .toList();
+      expect(truckEntry, isNotEmpty);
+      final entry = truckEntry.first;
+      expect(entry.tags, contains('truck'));
       final trip = entry.loadingSheetTrips!.first;
       expect(trip.reg, 'HW72JS');
       expect(trip.quantityLoaded, 1); // the one loaded tyre in the fixture
       expect(trip.manifestJson, isNotNull);
 
       // Re-open — the session restores from the entry.
-      await pumpScreen(tester, docs: const [], entryId: id);
+      await pumpScreen(tester, docs: const [], entryId: entry.id);
       expect(find.text('DIBT0179154'), findsWidgets);
       expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
       // Header + banner both carry the REG.

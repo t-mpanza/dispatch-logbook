@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/haptics.dart';
@@ -154,7 +155,7 @@ class _TruckScreenState extends State<TruckScreen>
   Future<void> _loadPersisted() async {
     final id = _entryId;
     if (id == null) return;
-    final entry = await EntryRepository().getEntryById(id);
+    final entry = await context.read<EntryRepository>().getEntryById(id);
     if (entry == null || !mounted) return;
     final trip = _primaryTrip(entry);
     final restored = <StagedDoc>[];
@@ -212,7 +213,7 @@ class _TruckScreenState extends State<TruckScreen>
   Future<void> _persist() async {
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
-      final repo = EntryRepository();
+      final repo = context.read<EntryRepository>();
       Entry? entry;
       if (_entryId != null) {
         entry = await repo.getEntryById(_entryId!);
@@ -691,14 +692,36 @@ class _TruckScreenState extends State<TruckScreen>
           true,
         );
         unawaited(_persist());
-      case ScanCommitDuplicate(:final name, :final scanTime):
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner(
-          'Previously loaded by ${name ?? 'someone'}'
-          '${scanTime != null ? ' on $scanTime' : ''}',
-          false,
-        );
+      case ScanCommitDuplicate(:final previousReg):
+        // RECONCILIATION (flaky-AP self-healing, Sir Kiddow 2026-12-07):
+        // the backend says the tyre is ALREADY loaded — usually because
+        // an earlier commit landed but its response was lost on a slow
+        // access-point switch. The backend is the truth: mark it loaded
+        // locally so the operator sees it green and can offload it —
+        // never leave the UI out of sync as a dead end.
+        final dupReg = (previousReg ?? '').trim().toUpperCase();
+        if (dupReg.isNotEmpty && dupReg != _reg) {
+          // Loaded on ANOTHER truck → the offload window (RV3).
+          ScanSounds.error();
+          AppHaptics.error();
+          await _promptUnload(tyre, operatorId);
+        } else {
+          setState(() {
+            _sessionUids.add(uid);
+            if (doc.isIbt) {
+              _markLineLoaded(doc, tyre);
+            } else {
+              _markSlipLoaded(doc, uid);
+            }
+          });
+          ScanSounds.success();
+          AppHaptics.success();
+          _showBanner(
+            'Already loaded — reconciled ${tyre.slipNumber ?? uid}',
+            true,
+          );
+          unawaited(_persist());
+        }
       case ScanCommitRejected():
         ScanSounds.error();
         AppHaptics.error();

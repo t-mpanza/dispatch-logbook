@@ -4,6 +4,7 @@ import '../data/models/entry.dart';
 import 'screens/entry_detail_screen.dart';
 import 'screens/scraps_screen.dart';
 import 'screens/stocks_entry_detail_screen.dart';
+import 'screens/truck_screen.dart';
 
 /// Smart entry detection: STOCKS (IBT) entries get their dedicated screen,
 /// SCRAPS entries get the scrap run-out screen, everything else uses the
@@ -24,6 +25,21 @@ bool isScrapsEntry(Entry entry) {
 
 /// Route an entry to the correct detail screen without the flicker of
 /// opening the standard screen first.
+bool isStandaloneTripEntry(Entry entry) {
+  // DBN / NLS / PLK / BLOEM / TIREPOINT / NLH — the DIBT routes. They
+  // open the truck screen so documents can be staged and scanned there
+  // (Sir Kiddow, 2026-12-07: "i cant add a dibt inside dbn or plk").
+  final trips = entry.loadingSheetTrips ?? const [];
+  if (trips.isEmpty) return false;
+  final title = entry.title.trim().toUpperCase();
+  if (title.startsWith('STOCKS') || title == 'SCRAPS') return false;
+  if (entry.tags.any((t) =>
+      t.toLowerCase() == 'stocks' || t.toLowerCase() == 'scraps')) {
+    return false;
+  }
+  return trips.any((t) => !t.isManual);
+}
+
 void openEntryDetail(BuildContext context, Entry entry) {
   Navigator.push(
     context,
@@ -32,7 +48,9 @@ void openEntryDetail(BuildContext context, Entry entry) {
           ? ScrapsScreen(entryId: entry.id)
           : isStocksEntry(entry)
               ? StocksEntryDetailScreen(entryId: entry.id)
-              : EntryDetailScreen(entryId: entry.id),
+              : isStandaloneTripEntry(entry)
+                  ? TruckScreen(entryId: entry.id)
+                  : EntryDetailScreen(entryId: entry.id),
     ),
   );
 }
@@ -47,7 +65,9 @@ void openEntryDetailReplacing(BuildContext context, Entry entry) {
           ? ScrapsScreen(entryId: entry.id)
           : isStocksEntry(entry)
               ? StocksEntryDetailScreen(entryId: entry.id)
-              : EntryDetailScreen(entryId: entry.id),
+              : isStandaloneTripEntry(entry)
+                  ? TruckScreen(entryId: entry.id)
+                  : EntryDetailScreen(entryId: entry.id),
     ),
   );
 }

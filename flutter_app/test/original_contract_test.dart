@@ -54,9 +54,26 @@ void main() {
           'successful': 0,
           'duplicate_scan': 2, // factory sentinel: any non-zero = yes
           'name': 'Theolus',
+          'previous_reg': 'HW72JS',
         },
       });
       expect(dup, isA<ScanCommitDuplicate>());
+      // The reconciliation key: which truck the backend says has it.
+      expect((dup as ScanCommitDuplicate).previousReg, 'HW72JS');
+    });
+
+    test('connection-class failures are retryable; validation is not', () {
+      expect(IbtScanApi.isConnectionFailure('Connection failed: timeout'),
+          isTrue);
+      expect(IbtScanApi.isConnectionFailure('Connection closed'), isTrue);
+      expect(IbtScanApi.isConnectionFailure('SocketException: reset'),
+          isTrue);
+      expect(
+          IbtScanApi.isConnectionFailure(
+              'AppSync GraphQL Error: FieldUndefined'),
+          isFalse);
+      expect(IbtScanApi.isConnectionFailure('No slip found for this UID'),
+          isFalse);
     });
   });
 

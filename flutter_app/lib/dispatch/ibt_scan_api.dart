@@ -22,9 +22,13 @@ final class ScanCommitSuccess extends ScanCommitResult {
 }
 
 final class ScanCommitDuplicate extends ScanCommitResult {
-  const ScanCommitDuplicate({this.name, this.scanTime});
+  const ScanCommitDuplicate({this.name, this.scanTime, this.previousReg});
   final String? name;
   final String? scanTime;
+
+  /// The truck the backend says the tyre is already loaded on — the key
+  /// for the duplicate-reconciliation path (flaky-AP self-healing).
+  final String? previousReg;
 }
 
 final class ScanCommitRejected extends ScanCommitResult {
@@ -188,6 +192,16 @@ class IbtScanApi {
     };
   }
 
+  /// Connection-class failures (retryable) vs GraphQL/validation errors
+  /// (never retried — they would fail identically).
+  static bool isConnectionFailure(String message) {
+    final m = message.toLowerCase();
+    return m.contains('connection failed') ||
+        m.contains('timeout') ||
+        m.contains('closed') ||
+        m.contains('socket');
+  }
+
   /// Parse the mutation response defensively (Ints, not bools).
   ///
   /// LIVE-VERIFIED SHAPE + SENTINEL (2026-11-07):
@@ -212,7 +226,11 @@ class IbtScanApi {
       return ScanCommitSuccess(name: name, scanTime: scanTime);
     }
     if (duplicate != 0) {
-      return ScanCommitDuplicate(name: name, scanTime: scanTime);
+      return ScanCommitDuplicate(
+        name: name,
+        scanTime: scanTime,
+        previousReg: jsonString(row['previous_reg']),
+      );
     }
     return const ScanCommitRejected();
   }

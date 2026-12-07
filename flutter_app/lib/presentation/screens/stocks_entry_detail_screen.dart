@@ -693,14 +693,13 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       switch (result) {
         case ScanCommitSuccess():
           await _recordSuccess(entry, accepted, tyre.uid!);
-        case ScanCommitDuplicate(:final name, :final scanTime):
-          ScanSounds.error();
-          AppHaptics.error();
-          _showBanner(
-            'Previously loaded by ${name ?? 'someone'}'
-            '${scanTime != null ? ' on $scanTime' : ''}',
-            false,
-          );
+        case ScanCommitDuplicate():
+          // RECONCILIATION (flaky-AP self-healing, Sir Kiddow 2026-12-07):
+          // the backend says the tyre is already loaded — an earlier
+          // commit landed but its response was lost. Catch the local
+          // tally up so the tyre shows loaded and can be offloaded.
+          await _recordSuccess(entry, accepted, tyre.uid!);
+          _showBanner('Already loaded — reconciled', true);
         case ScanCommitRejected():
           ScanSounds.error();
           AppHaptics.error();
