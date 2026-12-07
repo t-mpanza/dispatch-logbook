@@ -198,6 +198,32 @@ void main() {
     });
   });
 
+  testWidgets('CRUD: tapping a tyre block runs the load path (no dead UI)',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester, docs: [dibtDoc()]);
+      await tester.tap(find.text('DIBT0179154').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      // Tap the unscanned block — with no network the operator lookup
+      // fails loudly; the flow must never hang or silently no-op.
+      await tester.tap(find.text('96962259'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      // Either the LOAD confirm (dialog) or the loud operator banner —
+      // both prove the tap is wired.
+      // Offline, the operator lookup fails loudly — the loud banner is
+      // the proof the tap is wired (never a silent no-op).
+      final dialog = find.text('LOAD TYRE');
+      final banner = find.textContaining('Connection failed');
+      expect(dialog.evaluate().isNotEmpty || banner.evaluate().isNotEmpty,
+          isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('truck details sheet edits REG and clears the guard',
       (tester) async {
     await tester.runAsync(() async {

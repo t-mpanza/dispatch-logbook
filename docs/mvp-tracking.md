@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-025 · 2026-12-07 · main agent · v4.0.6 — truck-entry declutter + CRUD cleanup
+- Did (the reviewer-flagged remainder of Sir Kiddow's objective): the truck entry's CRUD is no longer hidden — TAP a tyre block = the action (LOAD confirm for unscanned, the OFFLOAD window for loaded), long-press kept; REMOVE DOCUMENT is a full-width outlined button at the accordion footer; the stage card is tightened with recent chips in a single horizontal scroll line; section headers are slimmer. Nothing else changed.
+- Evidence: 245 default tests green (new tap-path test); analyze clean.
+- Next: Country Loads UI — BLOCKED on Sir Kiddow's answers to the seven questions (number semantics, row grouping, columns, scanning, backend, persistence, PDF style).
+
 ### S-024 · 2026-12-07 · main agent · v4.0.5 — multi-truck, sheet linkage, routing, flaky-AP reconciliation
 - Did (Sir Kiddow's field feedback): (1) MULTI-TRUCK: a TrucksScreen lists every truck of the day (each its own Entry, tag 'truck'); + creates a new truck; Today's truck button opens the list. (2) SHEET 0/xx FIXED: the truck screen was persisting through a FRESH EntryRepository that never notified the sheet's repository — now uses the provided repository, so the sheet and Today refresh live. (3) ROUTING: standalone DIBT entries (DBN/NLS/PLK/BLOEM/TIREPOINT/NLH) now open the truck screen — documents can be staged inside them (Sir Kiddow: "i cant add a dibt inside dbn or plk"). STOCKS and SCRAPS screens untouched. (4) FLAKY-AP SELF-HEALING (highest order): walk-the-yard access-point switches caused commits to land backend-side while the response was lost; rescans dead-ended on duplicate_scan with the UI out of sync. Now: commitScan retries ONCE on connection-class failures (never on validation errors); ScanCommitDuplicate carries previous_reg; BOTH screens reconcile — a duplicate marks the tyre loaded locally (or opens the offload window when it's another truck's), so the operator can always see it green and offload it.
 - Evidence: 244 default tests green (trucks list, reconciliation pins); analyze clean.

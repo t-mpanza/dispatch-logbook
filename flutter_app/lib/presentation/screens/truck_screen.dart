@@ -975,10 +975,10 @@ class _TruckScreenState extends State<TruckScreen>
 
   Widget _stageCard(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -1013,44 +1013,48 @@ class _TruckScreenState extends State<TruckScreen>
             ),
           ),
           if (_recent.isNotEmpty && !_resolving)
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final no in _recent.take(6))
-                  GestureDetector(
-                    onTap: () {
-                      AppHaptics.light();
-                      _stageRecent(no);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppColors.dynamicSurfaceSunk(context),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(
-                            color: AppColors.dynamicBorder(context)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.history_rounded,
-                              size: 12,
-                              color: AppColors.dynamicTextMuted(context)),
-                          const SizedBox(width: 5),
-                          Text(no,
-                              style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                  fontFamily: 'monospace',
-                                  color:
-                                      AppColors.dynamicTextPrimary(context))),
-                        ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final no in _recent.take(6))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: GestureDetector(
+                        onTap: () {
+                          AppHaptics.light();
+                          _stageRecent(no);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppColors.dynamicSurfaceSunk(context),
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                                color: AppColors.dynamicBorder(context)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.history_rounded,
+                                  size: 12,
+                                  color: AppColors.dynamicTextMuted(context)),
+                              const SizedBox(width: 5),
+                              Text(no,
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      fontFamily: 'monospace',
+                                      color: AppColors
+                                          .dynamicTextPrimary(context))),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           const SizedBox(height: 6),
           Row(
@@ -1485,12 +1489,12 @@ class _TruckScreenState extends State<TruckScreen>
               });
             },
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               child: Row(
                 children: [
                   Container(
-                    width: 8,
-                    height: 34,
+                    width: 6,
+                    height: 30,
                     decoration: BoxDecoration(
                       color: color,
                       borderRadius: BorderRadius.circular(4),
@@ -1540,19 +1544,27 @@ class _TruckScreenState extends State<TruckScreen>
               padding: const EdgeInsets.all(10),
               child: doc.isIbt ? _ibtLines(context, doc) : _slipBlocks(context, doc),
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                child: TextButton.icon(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
                   onPressed: () => _removeDocument(doc),
-                  icon: Icon(Icons.delete_outline_rounded,
-                      size: 16, color: AppColors.errorStrong(context)),
-                  label: Text('REMOVE DOCUMENT',
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.errorStrong(context),
+                    side: BorderSide(
+                      color: AppColors.errorStrong(
+                        context,
+                      ).withValues(alpha: 0.35),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                  label: const Text('REMOVE DOCUMENT',
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.errorStrong(context))),
+                          fontSize: 11, fontWeight: FontWeight.w800)),
                 ),
               ),
             ),
@@ -1679,6 +1691,7 @@ class _TruckScreenState extends State<TruckScreen>
         ? AppColors.successStrong(context).withValues(alpha: 0.14)
         : AppColors.dynamicSurfaceRaised(context);
     return GestureDetector(
+      onTap: () => _blockAction(doc, tyre),
       onLongPress: () => _blockAction(doc, tyre),
       child: Container(
         padding: const EdgeInsets.all(11),
