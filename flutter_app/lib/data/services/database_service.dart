@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/entry.dart';
@@ -5,6 +6,16 @@ import '../models/reminder.dart';
 
 class DatabaseService {
   static Database? _db;
+
+  /// Test seam — close and drop the cached handle so tests start clean.
+  @visibleForTesting
+  static Future<void> resetForTests() async {
+    final db = _db;
+    _db = null;
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
+  }
 
   static Future<Database> get database async {
     if (_db != null) return _db!;
@@ -20,7 +31,7 @@ class DatabaseService {
       path,
       // v4.0.0 baseline: schema version stays ABOVE the v8 databases
       // the 3.9.x builds created, so devices roll back without data loss.
-      version: 10,
+      version: 11,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE entries (
@@ -112,6 +123,13 @@ class DatabaseService {
             pushed INTEGER NOT NULL DEFAULT 0
           )
         ''');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS country_loads (
+            day_key TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )
+        ''');
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -179,6 +197,16 @@ class DatabaseService {
               stack TEXT,
               context TEXT,
               pushed INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+        }
+        // v11: Country Loads day sheets (one per day, JSON blob).
+        if (oldVersion < 11) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS country_loads (
+              day_key TEXT PRIMARY KEY,
+              data TEXT NOT NULL,
+              updated_at INTEGER NOT NULL
             )
           ''');
         }
@@ -549,6 +577,33 @@ class DatabaseService {
       'DELETE FROM diagnostics WHERE pushed = 1 AND id NOT IN '
       '(SELECT id FROM diagnostics ORDER BY at DESC LIMIT ?)',
       [keep],
+    );
+  }
+
+  // ── Country Loads (one JSON sheet per day — v11) ──────────────────────────
+
+  static Future<String?> getCountryLoadsData(String dayKey) async {
+    final db = await database;
+    final maps = await db.query(
+      'country_loads',
+      where: 'day_key = ?',
+      whereArgs: [dayKey],
+      limit: 1,
+    );
+    if (maps.isEmpty) return null;
+    return maps.first['data'] as String?;
+  }
+
+  static Future<void> saveCountryLoadsData(String dayKey, String data) async {
+    final db = await database;
+    await db.insert(
+      'country_loads',
+      {
+        'day_key': dayKey,
+        'data': data,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
 }

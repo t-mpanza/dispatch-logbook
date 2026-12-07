@@ -1361,6 +1361,7 @@ class _TruckScreenState extends State<TruckScreen>
                     isDense: true,
                     border: InputBorder.none,
                   ),
+                  onChanged: (v) => setState(() {}),
                   onSubmitted: (_) => _submitManualSlip(),
                 ),
               ),
@@ -1370,9 +1371,63 @@ class _TruckScreenState extends State<TruckScreen>
               ),
             ],
           ),
+          if (_slipSuggestions().isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final c in _slipSuggestions())
+                  GestureDetector(
+                    onTap: () {
+                      AppHaptics.light();
+                      setState(() => _slipController.text = c.slipNumber.toString());
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.infoStrong(context).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                            color: AppColors.infoStrong(context)
+                                .withValues(alpha: 0.4)),
+                      ),
+                      child: Text(
+                        '${c.slipNumber} · ${c.make ?? ''}',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            fontFamily: 'monospace',
+                            color: AppColors.infoStrong(context)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
         ],
       ),
     );
+  }
+
+  /// Slip-number autocomplete: while typing in the manual entry field,
+  /// suggest matching slips from THIS truck's documents (prefix on slip
+  /// number, then serial) — no more typing the full number (Sir Kiddow,
+  /// 2026-12-07).
+  List<SlipTyre> _slipSuggestions() {
+    final q = _slipController.text.trim();
+    if (q.isEmpty) return const [];
+    final out = <SlipTyre>[];
+    for (final doc in _docs.where((d) => !d.isIbt)) {
+      for (final sl in doc.slips) {
+        final slip = sl.slipNumber?.toString() ?? '';
+        if (slip.startsWith(q) ||
+            (sl.serial ?? '').toUpperCase().startsWith(q.toUpperCase())) {
+          out.add(sl);
+          if (out.length >= 5) return out;
+        }
+      }
+    }
+    return out;
   }
 
   Future<void> _submitManualSlip() async {
@@ -1629,22 +1684,34 @@ class _TruckScreenState extends State<TruckScreen>
 
   Widget _slipBlocks(BuildContext context, StagedDoc doc) {
     final filter = (_filters[doc.documentNo] ?? '').trim().toLowerCase();
-    final slips = [
+    final matching = [
       for (final s in doc.slips)
         if (filter.isEmpty ||
             s.slipNumber.toString().contains(filter) ||
             (s.serial ?? '').toLowerCase().contains(filter) ||
             (s.pattern ?? '').toLowerCase().contains(filter) ||
-            (s.make ?? '').toLowerCase().contains(filter))
+            (s.make ?? '').toLowerCase().contains(filter) ||
+            (s.size ?? '').toLowerCase().contains(filter))
           s,
     ];
+    // Smarter search: exact slip-number matches come first, then
+    // prefix matches, then the rest.
+    final slips = [...matching]..sort((a, b) {
+      int rank(SlipTyre t) {
+        final slip = t.slipNumber.toString();
+        if (slip == filter) return 0;
+        if (slip.startsWith(filter)) return 1;
+        return 2;
+      }
+      return rank(a).compareTo(rank(b));
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
           onChanged: (v) => setState(() => _filters[doc.documentNo] = v),
           decoration: InputDecoration(
-            hintText: 'Search slip / serial…',
+            hintText: 'Search slip / serial / pattern…',
             hintStyle: TextStyle(
                 fontSize: 12, color: AppColors.dynamicTextMuted(context)),
             isDense: true,
@@ -1652,7 +1719,15 @@ class _TruckScreenState extends State<TruckScreen>
             border: InputBorder.none,
           ),
         ),
-        const SizedBox(height: 8),
+        if (filter.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 6),
+            child: Text('${slips.length} match${slips.length == 1 ? '' : 'es'}',
+                style: TextStyle(
+                    fontSize: 10.5,
+                    color: AppColors.dynamicTextMuted(context))),
+          ),
+        const SizedBox(height: 4),
         if (slips.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),

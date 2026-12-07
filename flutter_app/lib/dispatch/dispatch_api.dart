@@ -8,6 +8,38 @@ import 'models/dispatch_models.dart';
 import 'models/json_helpers.dart';
 import 'models/slip_tyre.dart';
 
+/// One block of `getDeliveryInfo` for a single INV — the CUSTOMER and
+/// TOTAL live at the block level (live-verified shape), not on the slips.
+/// Country Loads consumes exactly this: 1 customer to many INVs.
+class DeliveryDocumentBlock {
+  const DeliveryDocumentBlock({
+    required this.documentNo,
+    this.customerName,
+    this.customerCode,
+    this.total,
+    this.slips = const [],
+  });
+
+  factory DeliveryDocumentBlock.fromJson(
+    String documentNo,
+    Map<String, dynamic> m,
+  ) {
+    return DeliveryDocumentBlock(
+      documentNo: documentNo,
+      customerName: jsonString(m['customerName']),
+      customerCode: jsonString(m['customerCode']),
+      total: jsonInt(m['total']),
+      slips: jsonMapList(m['slips']).map(SlipTyre.fromJson).toList(),
+    );
+  }
+
+  final String documentNo;
+  final String? customerName;
+  final String? customerCode;
+  final int? total;
+  final List<SlipTyre> slips;
+}
+
 /// Live read-only queries against the shared ATT AppSync backend.
 ///
 /// Fused from dispatch-app's operations catalog. Every call reuses the
@@ -272,6 +304,34 @@ class DispatchApi {
       }
     }
     return tyres;
+  }
+
+  /// One INV fetched as a BLOCK — customerName + total + slips — for
+  /// Country Loads. The same all-four-keys rule as fetchDeliverySlips.
+  static Future<DeliveryDocumentBlock?> fetchDeliveryDocument(
+    String inv,
+  ) async {
+    const q = r'''
+    query MyQuery($inv: String, $dibt: String, $amsInv: String, $ibt: String) {
+      getDeliveryInfo(getDeliveryInfo: {amsInv: $amsInv, dibt: $dibt, ibt: $ibt, inv: $inv}) {
+        inv {
+          customerName customerCode total
+          slips {
+            slip_number size make serial pattern location_code uid loaded
+            name previous_reg scan_time dump
+          }
+        }
+      }
+    }
+    ''';
+    final data = await _post(
+      query: q,
+      variables: {'inv': inv, 'dibt': '', 'amsInv': '', 'ibt': ''},
+    );
+    final delivery = jsonMapField(data['getDeliveryInfo']);
+    final block = jsonMapField(delivery['inv']);
+    if (block.isEmpty) return null;
+    return DeliveryDocumentBlock.fromJson(inv, block);
   }
 
   // ── Dispatch board ─────────────────────────────────────────────────────────

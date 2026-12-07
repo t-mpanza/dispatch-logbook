@@ -285,7 +285,7 @@ class IbtScanApi {
       ),
     );
 
-    final Map<String, dynamic> data;
+    Map<String, dynamic> data;
     try {
       data = await _post(query: mutation, variables: variables);
     } on ScanCommitException catch (e) {
@@ -307,7 +307,17 @@ class IbtScanApi {
           detail: e.message,
         ),
       );
-      rethrow;
+      // Flaky-AP self-healing (Sir Kiddow, 2026-12-07): when the
+      // connection drops mid-commit the mutation MAY have landed
+      // backend-side while the response was lost. Retry ONCE on
+      // connection-class failures — a landed commit surfaces as
+      // duplicate_scan and the UI reconciles instead of dead-ending.
+      // Validation errors are never retried: they fail identically.
+      if (IbtScanApi.isConnectionFailure(e.message)) {
+        data = await _post(query: mutation, variables: variables);
+      } else {
+        rethrow;
+      }
     }
 
     final result = parseCommitResponse(data);

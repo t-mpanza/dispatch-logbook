@@ -1,0 +1,179 @@
+import '../../dispatch/models/slip_tyre.dart';
+
+/// One fetched invoice block — the multi-doc recon's live-verified shape:
+/// the CUSTOMER lives at the block level, not per slip.
+class CountryInvoice {
+  CountryInvoice({
+    required this.documentNo,
+    this.customerName,
+    this.total,
+    this.slips = const [],
+  });
+
+  final String documentNo;
+  final String? customerName;
+  final int? total;
+  List<SlipTyre> slips;
+
+  int get loadedCount => slips.where((s) => s.isLoaded).length;
+
+  /// Total per this INV — backend `total` when present (the live truth),
+  /// otherwise the fetched slip count.
+  int get totalTyres => total ?? slips.length;
+
+  Map<String, dynamic> toJson() => {
+    'documentNo': documentNo,
+    'customerName': customerName,
+    'total': total,
+    'slips': [for (final s in slips) s.toJson()],
+  };
+
+  factory CountryInvoice.fromJson(Map<String, dynamic> m) => CountryInvoice(
+    documentNo: m['documentNo'] as String? ?? '',
+    customerName: m['customerName'] as String?,
+    total: (m['total'] as num?)?.toInt(),
+    slips: [
+      for (final s in (m['slips'] as List? ?? const []))
+        if (s is Map<String, dynamic>) SlipTyre.fromJson(s),
+    ],
+  );
+}
+
+/// One CUSTOMER row on the country-loads sheet — 1 customer to many INVs
+/// (Sir Kiddow, 2026-12-07: the customer name is the identifier; the
+/// chalk number GROUPS the tyres — completeness per customer, free order
+/// between customers).
+class CountryLoadRow {
+  CountryLoadRow({required this.customerName});
+
+  final String customerName;
+  final List<CountryInvoice> invoices = [];
+
+  /// The chalk/marking number — one per customer per day (not permanent).
+  String? markNumber;
+  String reg = '';
+  String driver = '';
+
+  int get totalTyres => invoices.fold(0, (s, i) => s + i.totalTyres);
+  int get loadedTyres => invoices.fold(0, (s, i) => s + i.loadedCount);
+  bool get isComplete => totalTyres > 0 && loadedTyres >= totalTyres;
+
+  Map<String, dynamic> toJson() => {
+    'customerName': customerName,
+    'markNumber': markNumber,
+    'reg': reg,
+    'driver': driver,
+    'invoices': [for (final i in invoices) i.toJson()],
+  };
+
+  factory CountryLoadRow.fromJson(Map<String, dynamic> m) {
+    final row = CountryLoadRow(
+      customerName: m['customerName'] as String? ?? '',
+    )
+      ..markNumber = m['markNumber'] as String?
+      ..reg = m['reg'] as String? ?? ''
+      ..driver = m['driver'] as String? ?? '';
+    for (final inv in (m['invoices'] as List? ?? const [])) {
+      if (inv is Map<String, dynamic>) {
+        row.invoices.add(CountryInvoice.fromJson(inv));
+      }
+    }
+    return row;
+  }
+}
+
+/// The whole country-loads day sheet — persisted per day, reopenable,
+/// printable. One sheet per day (Sir Kiddow, 2026-12-07).
+class CountryLoadSheet {
+  CountryLoadSheet({
+    required this.dayKey,
+    this.rows = const [],
+    this.despatchedBy = '',
+    this.receivedBy = '',
+    this.updatedAt,
+  });
+
+  final String dayKey;
+  final List<CountryLoadRow> rows;
+  String despatchedBy;
+  String receivedBy;
+  int? updatedAt;
+
+  int get totalTyres => rows.fold(0, (s, r) => s + r.totalTyres);
+  int get loadedTyres => rows.fold(0, (s, r) => s + r.loadedTyres);
+
+  Map<String, dynamic> toJson() => {
+    'dayKey': dayKey,
+    'despatchedBy': despatchedBy,
+    'receivedBy': receivedBy,
+    'updatedAt': updatedAt,
+    'rows': [for (final r in rows) r.toJson()],
+  };
+
+  factory CountryLoadSheet.fromJson(Map<String, dynamic> m) => CountryLoadSheet(
+    dayKey: m['dayKey'] as String? ?? '',
+    despatchedBy: m['despatchedBy'] as String? ?? '',
+    receivedBy: m['receivedBy'] as String? ?? '',
+    updatedAt: (m['updatedAt'] as num?)?.toInt(),
+    rows: [
+      for (final r in (m['rows'] as List? ?? const []))
+        if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
+    ],
+  );
+}
+
+/// Pure aggregation: INVs → customer rows. Deterministic and testable.
+class CountryLoadAggregator {
+  CountryLoadAggregator._();
+
+  static List<CountryLoadRow> aggregate(List<CountryInvoice> invoices) {
+    final byCustomer = <String, CountryLoadRow>{};
+    for (final inv in invoices) {
+      final name = (inv.customerName ?? '').trim();
+      if (name.isEmpty) continue;
+      final row = byCustomer.putIfAbsent(
+        name,
+        () => CountryLoadRow(customerName: name),
+      );
+      row.invoices.add(inv);
+    }
+    final rows = byCustomer.values.toList()
+      ..sort((a, b) => a.customerName.compareTo(b.customerName));
+    return rows;
+  }
+
+  /// A scanned tyre's uid → the customer row it belongs to (via its
+  /// INV's slips — the "sheet IS the scanner" flow).
+  static CountryLoadRow? rowForUid(List<CountryLoadRow> rows, String uid) {
+    for (final row in rows) {
+      for (final inv in row.invoices) {
+        for (final s in inv.slips) {
+          if (s.uid == uid) return row;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// uid → the invoice it belongs to (the commit's document_no).
+  static CountryInvoice? invoiceForUid(List<CountryLoadRow> rows, String uid) {
+    for (final row in rows) {
+      for (final inv in row.invoices) {
+        if (inv.slips.any((s) => s.uid == uid)) return inv;
+      }
+    }
+    return null;
+  }
+
+  /// uid → the slip itself.
+  static SlipTyre? slipForUid(List<CountryLoadRow> rows, String uid) {
+    for (final row in rows) {
+      for (final inv in row.invoices) {
+        for (final s in inv.slips) {
+          if (s.uid == uid) return s;
+        }
+      }
+    }
+    return null;
+  }
+}

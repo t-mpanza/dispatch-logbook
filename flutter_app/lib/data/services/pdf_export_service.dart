@@ -3,7 +3,45 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../../core/utils/formatters.dart';
+import '../../dispatch/domain/country_loads.dart';
 import '../models/entry.dart';
+
+/// Selectable columns on the printed country-loads sheet.
+enum CountryLoadColumn {
+  number('NUMBER'),
+  customer('CUSTOMER'),
+  total('TOTAL'),
+  loaded('LOADED'),
+  reg('REG'),
+  driver('DRIVER');
+
+  const CountryLoadColumn(this.label);
+  final String label;
+}
+
+/// Everything the printed country-loads sheet needs — the column set, the
+/// customer-row subset (only the tyres on the truck) and the sign-off
+/// names (Sir Kiddow, 2026-12-07).
+class CountryLoadPrintOptions {
+  const CountryLoadPrintOptions({
+    required this.dayKey,
+    required this.despatchedBy,
+    required this.receivedBy,
+    required this.columns,
+    required this.customerNames,
+    required this.rows,
+  });
+
+  final String dayKey;
+  final String despatchedBy;
+  final String receivedBy;
+  final List<CountryLoadColumn> columns;
+  final Set<String> customerNames;
+  final List<CountryLoadRow> rows;
+
+  List<CountryLoadRow> get selectedRows =>
+      rows.where((r) => customerNames.contains(r.customerName)).toList();
+}
 
 class PdfExportService {
   static Future<Uint8List> generateLoadingSheetPdf(
@@ -202,6 +240,187 @@ class PdfExportService {
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) async => bytes,
       name: 'LoadingSheet_${entry.dayKey}.pdf',
+    );
+  }
+
+  // ── Country Loads sheet (landscape, selectable columns + rows) ─────────
+
+  /// The printed country-loads sheet: landscape A4, the selected columns
+  /// for the selected customer rows, DESPATCHED BY / RECEIVED BY sign-off
+  /// blocks. Rows keep their chalk number so the yard matches chalk to
+  /// customer.
+  static Future<Uint8List> generateCountryLoadsPdf(
+    CountryLoadPrintOptions options,
+  ) async {
+    final pdf = pw.Document();
+    final rows = options.selectedRows;
+    final columns = options.columns;
+
+    final headers = [
+      for (final c in columns) c.label,
+      'INV NUMBERS',
+    ];
+    final data = <List<String>>[
+      for (final row in rows)
+        [
+          for (final c in columns) _countryCell(row, c),
+          row.invoices.map((i) => i.documentNo).join(', '),
+        ],
+    ];
+
+    // Column widths: customer flexes, the rest are fixed-ish.
+    final widths = <int, pw.TableColumnWidth>{};
+    for (var i = 0; i < columns.length; i++) {
+      widths[i] = switch (columns[i]) {
+        CountryLoadColumn.customer => const pw.FlexColumnWidth(3.4),
+        CountryLoadColumn.driver => const pw.FlexColumnWidth(2.4),
+        _ => const pw.FlexColumnWidth(1.4),
+      };
+    }
+    widths[columns.length] = const pw.FlexColumnWidth(3.2);
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(26),
+        build: (pw.Context context) {
+          return [
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'COUNTRY LOADS',
+                  style: pw.TextStyle(
+                    fontSize: 18,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.blue900,
+                  ),
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text(
+                      'DATE: ${options.dayKey}',
+                      style: pw.TextStyle(
+                        fontSize: 11,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      'DESPATCHED BY: ${options.despatchedBy.isEmpty ? '___________' : options.despatchedBy}',
+                      style: const pw.TextStyle(
+                        fontSize: 10,
+                        color: PdfColors.grey800,
+                      ),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      'RECEIVED BY: ${options.receivedBy.isEmpty ? '___________' : options.receivedBy}',
+                      style: const pw.TextStyle(
+                        fontSize: 10,
+                        color: PdfColors.grey800,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            pw.SizedBox(height: 10),
+            pw.Divider(thickness: 1.5, color: PdfColors.blue800),
+            pw.SizedBox(height: 10),
+            pw.TableHelper.fromTextArray(
+              headers: headers,
+              data: data,
+              headerStyle: pw.TextStyle(
+                fontSize: 9,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white,
+              ),
+              headerDecoration: const pw.BoxDecoration(
+                color: PdfColors.blue800,
+              ),
+              rowDecoration: const pw.BoxDecoration(
+                border: pw.Border(
+                  bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5),
+                ),
+              ),
+              cellStyle: const pw.TextStyle(fontSize: 10),
+              cellAlignment: pw.Alignment.center,
+              columnWidths: widths,
+            ),
+            pw.SizedBox(height: 24),
+            // Sign-off blocks (print-time; also filled by hand when empty).
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.SizedBox(
+                  width: 250,
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Divider(thickness: 0.7, color: PdfColors.black),
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        'DESPATCHED BY (signature)',
+                        style: const pw.TextStyle(
+                          fontSize: 8,
+                          color: PdfColors.grey700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.SizedBox(
+                  width: 250,
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Divider(thickness: 0.7, color: PdfColors.black),
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        'RECEIVED BY (signature)',
+                        style: const pw.TextStyle(
+                          fontSize: 8,
+                          color: PdfColors.grey700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'Generated via Dispatch Diary on ${DateTime.now().toLocal()}',
+              style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey500),
+            ),
+          ];
+        },
+      ),
+    );
+
+    return pdf.save();
+  }
+
+  static String _countryCell(CountryLoadRow row, CountryLoadColumn c) {
+    return switch (c) {
+      CountryLoadColumn.number => row.markNumber ?? '',
+      CountryLoadColumn.customer => row.customerName,
+      CountryLoadColumn.total => '${row.totalTyres}',
+      CountryLoadColumn.loaded => '${row.loadedTyres}',
+      CountryLoadColumn.reg => row.reg,
+      CountryLoadColumn.driver => row.driver,
+    };
+  }
+
+  static Future<void> printCountryLoadsPdf(
+    CountryLoadPrintOptions options,
+  ) async {
+    final bytes = await generateCountryLoadsPdf(options);
+    await Printing.layoutPdf(
+      onLayout: (PdfPageFormat format) async => bytes,
+      name: 'CountryLoads_${options.dayKey}.pdf',
     );
   }
 }
