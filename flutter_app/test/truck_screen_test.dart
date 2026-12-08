@@ -22,6 +22,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     SharedPreferences.setMockInitialValues({'nfc_enabled': false});
     ScanSounds.enabled = false;
+    DatabaseService.dbFileNameOverride = 'truck_screen_test.db';
   });
 
   StagedDoc dibtDoc() => StagedDoc(

@@ -20,6 +20,7 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    DatabaseService.dbFileNameOverride = 'scraps_screen_widget_test.db';
     SharedPreferences.setMockInitialValues({});
     ScanSounds.enabled = false;
   });

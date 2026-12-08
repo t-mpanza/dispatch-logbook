@@ -7,6 +7,11 @@ import '../models/reminder.dart';
 class DatabaseService {
   static Database? _db;
 
+  /// Test seam — each suite gets its own DB file so concurrent suites
+  /// never race on shared rows.
+  @visibleForTesting
+  static String? dbFileNameOverride;
+
   /// Test seam — close and drop the cached handle so tests start clean.
   @visibleForTesting
   static Future<void> resetForTests() async {
@@ -25,7 +30,7 @@ class DatabaseService {
 
   static Future<Database> _initDb() async {
     final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'dispatch_diary.db');
+    final path = join(dbPath, dbFileNameOverride ?? 'dispatch_diary.db');
 
     return await openDatabase(
       path,

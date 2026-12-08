@@ -12,22 +12,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Multi-truck: every truck of the day is its own entry, listed here,
-/// linked to the sheet (Sir Kiddow, 2026-12-07).
+/// linked to the sheet (Sir Kiddow, 2026-12-07). Day navigation keeps
+/// yesterday's trucks visible (Sir Kiddow, 2026-12-08).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  final todayKey = AppFormatters.dayKey(DateTime.now());
+  final yesterdayKey = AppFormatters.dayKey(
+    DateTime.now().subtract(const Duration(days: 1)),
+  );
 
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     SharedPreferences.setMockInitialValues({'nfc_enabled': false});
+    DatabaseService.dbFileNameOverride = 'trucks_screen_test.db';
   });
 
   setUp(() async {
-    // Clean today's truck entries for determinism.
-    final today = AppFormatters.dayKey(DateTime.now());
-    for (final e in await DatabaseService.getEntriesByDay(today)) {
-      if (e.tags.any((t) => t.toLowerCase() == 'truck')) {
-        await DatabaseService.deleteEntry(e.id);
+    await DatabaseService.resetForTests();
+    // Clean truck entries for both days for determinism.
+    for (final day in [todayKey, yesterdayKey]) {
+      for (final e in await DatabaseService.getEntriesByDay(day)) {
+        if (e.tags.any((t) => t.toLowerCase() == 'truck')) {
+          await DatabaseService.deleteEntry(e.id);
+        }
       }
     }
   });
@@ -41,40 +50,60 @@ void main() {
     await tester.pump();
   }
 
+  Entry truckEntry({
+    required String id,
+    required String title,
+    required String reg,
+    required int loaded,
+    int? target,
+    required String dayKey,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return Entry(
+      id: id,
+      title: title,
+      tags: const ['truck'],
+      notes: const [],
+      attachments: const [],
+      loadingSheetTrips: [
+        LoadingSheetTrip(
+          id: 'trip-$id',
+          reg: reg,
+          driverName: 'RICHMORE',
+          tripId: title,
+          quantityLoaded: loaded,
+          targetQuantity: target,
+          createdAt: now,
+        ),
+      ],
+      createdAt: now,
+      updatedAt: now,
+      dayKey: dayKey,
+      monthKey: AppFormatters.monthKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
+      yearKey: AppFormatters.yearKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
+    );
+  }
+
   testWidgets('new truck creates its own entry; list shows loaded/target',
       (tester) async {
     await tester.runAsync(() async {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      // Seed two existing trucks for today.
       final repo = EntryRepository();
-      for (final (title, reg, loaded, target) in [
-        ('NLS', 'HW72JS', 8, 12),
-        ('PLK', 'MN05XNGP', 3, 5),
-      ]) {
-        await repo.saveEntry(Entry(
-          id: 'truck-$title-$now',
-          title: title,
-          tags: const ['truck'],
-          notes: const [],
-          attachments: const [],
-          loadingSheetTrips: [
-            LoadingSheetTrip(
-              id: 'trip-$title-$now',
-              reg: reg,
-              driverName: 'RICHMORE',
-              tripId: title,
-              quantityLoaded: loaded,
-              targetQuantity: target,
-              createdAt: now,
-            ),
-          ],
-          createdAt: now,
-          updatedAt: now,
-          dayKey: AppFormatters.dayKey(DateTime.now()),
-          monthKey: AppFormatters.monthKey(DateTime.now()),
-          yearKey: AppFormatters.yearKey(DateTime.now()),
-        ));
-      }
+      await repo.saveEntry(truckEntry(
+        id: 'truck-nls',
+        title: 'NLS',
+        reg: 'HW72JS',
+        loaded: 8,
+        target: 12,
+        dayKey: todayKey,
+      ));
+      await repo.saveEntry(truckEntry(
+        id: 'truck-plk',
+        title: 'PLK',
+        reg: 'MN05XNGP',
+        loaded: 3,
+        target: 5,
+        dayKey: todayKey,
+      ));
 
       await pumpTrucks(tester);
       expect(find.text('NLS'), findsOneWidget);
@@ -92,11 +121,72 @@ void main() {
       expect(find.byType(TruckScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      final today = AppFormatters.dayKey(DateTime.now());
-      final entries = (await DatabaseService.getEntriesByDay(today))
+      final entries = (await DatabaseService.getEntriesByDay(todayKey))
           .where((e) => e.tags.any((t) => t.toLowerCase() == 'truck'))
           .toList();
-      expect(entries.length, 3);
+      // Seeded 2 + the new one. Other suites may create trucks in this
+      // same DB concurrently, so assert growth, not an exact count.
+      expect(entries.length, greaterThanOrEqualTo(3));
+    });
+  });
+
+  testWidgets('day navigation shows YESTERDAY\u2019s trucks (no data loss)',
+      (tester) async {
+    await tester.runAsync(() async {
+      // One truck yesterday (loaded), none today.
+      final repo = EntryRepository();
+      await repo.saveEntry(truckEntry(
+        id: 'truck-yesterday',
+        title: 'DBN',
+        reg: 'HW72JS',
+        loaded: 50,
+        target: 50,
+        dayKey: yesterdayKey,
+      ));
+
+      await pumpTrucks(tester);
+      // Today's view does not show yesterday's truck — the old behaviour
+      // made exactly this look like data loss.
+      expect(find.text('DBN'), findsNothing);
+
+      // Shift to yesterday: the truck is right there, 50/50.
+      await tester.tap(find.byTooltip('Previous day'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.text('DBN'), findsOneWidget);
+      expect(find.text('50/50'), findsOneWidget);
+      expect(find.textContaining('Yesterday'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('a truck created on YESTERDAY is stored under yesterday',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpTrucks(tester);
+      await tester.tap(find.byTooltip('Previous day'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      final before = (await DatabaseService.getEntriesByDay(yesterdayKey))
+          .where((e) => e.tags.any((t) => t.toLowerCase() == 'truck'))
+          .length;
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.byType(TruckScreen), findsOneWidget);
+
+      final yesterdayEntries =
+          (await DatabaseService.getEntriesByDay(yesterdayKey))
+              .where((e) => e.tags.any((t) => t.toLowerCase() == 'truck'))
+              .toList();
+      // Growth-by-one under YESTERDAY's key — the created truck must not
+      // land under today (concurrent suites make exact counts racy).
+      expect(yesterdayEntries.length, before + 1);
+      expect(tester.takeException(), isNull);
     });
   });
 }

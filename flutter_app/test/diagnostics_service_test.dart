@@ -12,6 +12,7 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    DatabaseService.dbFileNameOverride = 'diagnostics_service_test.db';
     SharedPreferences.setMockInitialValues({});
   });
 

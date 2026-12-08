@@ -11,9 +11,14 @@ import '../../data/repositories/entry_repository.dart';
 import '../../data/services/database_service.dart';
 import 'truck_screen.dart';
 
-/// The TRUCKS list — every truck of the day, each its own entry, each
+/// The TRUCKS list — every truck of a day, each its own entry, each
 /// linked to the sheet (Sir Kiddow, 2026-12-07: "I load a bunch of
 /// trucks a day").
+///
+/// DAY NAVIGATION (Sir Kiddow, 2026-12-08): the list used to show ONLY
+/// today — yesterday's trucks (with their invoices and tyres) were
+/// invisible, which looked like data loss while the sheet still showed
+/// them. Now the header shifts days: ‹ YESTERDAY · TOMORROW ›.
 class TrucksScreen extends StatefulWidget {
   const TrucksScreen({super.key});
 
@@ -24,6 +29,7 @@ class TrucksScreen extends StatefulWidget {
 class _TrucksScreenState extends State<TrucksScreen> {
   List<Entry> _trucks = [];
   bool _loading = true;
+  String _dayKey = AppFormatters.dayKey(DateTime.now());
 
   @override
   void initState() {
@@ -31,9 +37,11 @@ class _TrucksScreenState extends State<TrucksScreen> {
     _load();
   }
 
+  bool get _isToday => _dayKey == AppFormatters.dayKey(DateTime.now());
+
   Future<void> _load() async {
-    final today = AppFormatters.dayKey(DateTime.now());
-    final entries = await DatabaseService.getEntriesByDay(today);
+    setState(() => _loading = true);
+    final entries = await DatabaseService.getEntriesByDay(_dayKey);
     if (!mounted) return;
     setState(() {
       _trucks = [
@@ -44,10 +52,22 @@ class _TrucksScreenState extends State<TrucksScreen> {
     });
   }
 
+  void _shiftDay(int days) {
+    AppHaptics.light();
+    final current = DateTime.tryParse(_dayKey) ?? DateTime.now();
+    final shifted = current.add(Duration(days: days));
+    final next = AppFormatters.dayKey(shifted);
+    if (shifted.isAfter(DateTime.now())) return; // never past today
+    if (next == _dayKey) return;
+    setState(() => _dayKey = next);
+    _load();
+  }
+
   Future<void> _newTruck() async {
     AppHaptics.medium();
     final repo = context.read<EntryRepository>();
     final now = DateTime.now().millisecondsSinceEpoch;
+    final day = DateTime.tryParse(_dayKey) ?? DateTime.now();
     final trip = LoadingSheetTrip(
       id: IdGenerator.generate(),
       reg: '',
@@ -66,9 +86,9 @@ class _TrucksScreenState extends State<TrucksScreen> {
       loadingSheetTrips: [trip],
       createdAt: now,
       updatedAt: now,
-      dayKey: AppFormatters.dayKey(DateTime.now()),
-      monthKey: AppFormatters.monthKey(DateTime.now()),
-      yearKey: AppFormatters.yearKey(DateTime.now()),
+      dayKey: AppFormatters.dayKey(day),
+      monthKey: AppFormatters.monthKey(day),
+      yearKey: AppFormatters.yearKey(day),
     );
     await repo.saveEntry(entry);
     if (!mounted) return;
@@ -91,6 +111,7 @@ class _TrucksScreenState extends State<TrucksScreen> {
   Widget build(BuildContext context) {
     // Listen for repository changes so the list refreshes live.
     context.watch<EntryRepository>();
+    final day = DateTime.tryParse(_dayKey) ?? DateTime.now();
     return Scaffold(
       appBar: AppBar(title: const Text('TRUCKS')),
       floatingActionButton: FloatingActionButton(
@@ -98,106 +119,169 @@ class _TrucksScreenState extends State<TrucksScreen> {
         tooltip: 'New truck',
         child: const Icon(Icons.add_rounded),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _trucks.isEmpty
-              ? Center(
-                  child: Text(
-                    'No trucks today yet.\nTap + to start a new truck.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.dynamicTextMuted(context),
-                    ),
+      body: Column(
+        children: [
+          // Day navigation — the trucks of ANY day are reachable.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: () => _shiftDay(-1),
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Previous day',
+                ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Text(
+                        AppFormatters.formatDayLabel(day.millisecondsSinceEpoch),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      Text(
+                        _isToday ? 'TODAY' : AppFormatters.formatShortDay(day),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                          color: AppColors.dynamicTextMuted(context),
+                        ),
+                      ),
+                    ],
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
-                  itemCount: _trucks.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final entry = _trucks[index];
-                    LoadingSheetTrip? trip;
-                    final trips = entry.loadingSheetTrips ?? const <LoadingSheetTrip>[];
-                    for (final t in trips) {
-                      if (!t.isManual) {
-                        trip = t;
-                        break;
-                      }
-                    }
-                    trip ??= trips.isEmpty ? null : trips.first;
-                    final loaded = trip?.quantityLoaded ?? 0;
-                    final target = trip?.targetQuantity ??
-                        entry.expectedTotal ??
-                        0;
-                    return Material(
-                      color: AppColors.dynamicSurfaceRaised(context),
-                      borderRadius: BorderRadius.circular(14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => _open(entry),
-                        child: Padding(
-                          padding: const EdgeInsets.all(13),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: AppColors.infoStrong(
-                                    context,
-                                  ).withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(11),
-                                ),
-                                child: Icon(Icons.local_shipping_rounded,
-                                    color: AppColors.infoStrong(context),
-                                    size: 20),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+                IconButton(
+                  onPressed: _isToday ? null : () => _shiftDay(1),
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Next day',
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _trucks.isEmpty
+                    ? Center(
+                        child: Text(
+                          _isToday
+                              ? 'No trucks today yet.\nTap + to start a new truck.'
+                              : 'No trucks for this day.\nTap + to add one, or go back.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.dynamicTextMuted(context),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
+                        itemCount: _trucks.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final entry = _trucks[index];
+                          LoadingSheetTrip? trip;
+                          final trips =
+                              entry.loadingSheetTrips ??
+                              const <LoadingSheetTrip>[];
+                          for (final t in trips) {
+                            if (!t.isManual) {
+                              trip = t;
+                              break;
+                            }
+                          }
+                          trip ??= trips.isEmpty ? null : trips.first;
+                          final loaded = trip?.quantityLoaded ?? 0;
+                          final target =
+                              trip?.targetQuantity ?? entry.expectedTotal ?? 0;
+                          return Material(
+                            color: AppColors.dynamicSurfaceRaised(context),
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => _open(entry),
+                              child: Padding(
+                                padding: const EdgeInsets.all(13),
+                                child: Row(
                                   children: [
-                                    Text(
-                                      trip?.tripId.isNotEmpty == true
-                                          ? trip!.tripId
-                                          : entry.title,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 15),
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.infoStrong(
+                                          context,
+                                        ).withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                      child: Icon(
+                                        Icons.local_shipping_rounded,
+                                        color: AppColors.infoStrong(context),
+                                        size: 20,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            trip?.tripId.isNotEmpty == true
+                                                ? trip!.tripId
+                                                : entry.title,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${trip?.reg.isNotEmpty == true ? '${trip!.reg} · ' : ''}'
+                                            '${trip?.driverName.isNotEmpty == true ? trip!.driverName : 'no driver'}',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: AppColors
+                                                  .dynamicTextMuted(context),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                     Text(
-                                      '${trip?.reg.isNotEmpty == true ? '${trip!.reg} · ' : ''}'
-                                      '${trip?.driverName.isNotEmpty == true ? trip!.driverName : 'no driver'}',
+                                      target > 0 ? '$loaded/$target' : '$loaded',
                                       style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: AppColors.dynamicTextMuted(
-                                              context)),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        fontFamily: 'monospace',
+                                        color:
+                                            loaded >= target && target > 0
+                                            ? AppColors.successStrong(context)
+                                            : AppColors.dynamicTextPrimary(
+                                                context,
+                                              ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: AppColors.dynamicTextMuted(
+                                        context,
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
-                              Text(
-                                target > 0 ? '$loaded/$target' : '$loaded',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  fontFamily: 'monospace',
-                                  color: loaded >= target && target > 0
-                                      ? AppColors.successStrong(context)
-                                      : AppColors.dynamicTextPrimary(context),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Icon(Icons.chevron_right_rounded,
-                                  color: AppColors.dynamicTextMuted(context)),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+          ),
+        ],
+      ),
     );
   }
 }

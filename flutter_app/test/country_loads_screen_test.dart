@@ -24,6 +24,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     SharedPreferences.setMockInitialValues({'nfc_enabled': false});
     ScanSounds.enabled = false;
+    DatabaseService.dbFileNameOverride = 'country_loads_test.db';
   });
 
   setUp(() async {
@@ -31,7 +32,7 @@ void main() {
     await DatabaseService.resetForTests();
     try {
       final dir = await getDatabasesPath();
-      File(join(dir, 'dispatch_diary.db')).deleteSync();
+      File(join(dir, 'country_loads_test.db')).deleteSync();
     } catch (_) {}
   });
 

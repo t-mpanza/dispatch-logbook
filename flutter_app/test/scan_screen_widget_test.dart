@@ -20,6 +20,7 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    DatabaseService.dbFileNameOverride = 'scan_screen_widget_test.db';
     SharedPreferences.setMockInitialValues({});
     // No audio plugin in tests — the sound layer must no-op silently.
     ScanSounds.enabled = false;
