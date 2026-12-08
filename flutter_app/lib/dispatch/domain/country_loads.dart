@@ -7,8 +7,8 @@ class CountryInvoice {
     required this.documentNo,
     this.customerName,
     this.total,
-    this.slips = const [],
-  });
+    List<SlipTyre> slips = const [],
+  }) : slips = List<SlipTyre>.of(slips);
 
   final String documentNo;
   final String? customerName;
@@ -87,9 +87,9 @@ class CountryTruckSheet {
     this.driver = '',
     this.despatchedBy = '',
     this.receivedBy = '',
-    this.rows = const [],
+    List<CountryLoadRow> rows = const [],
     this.updatedAt,
-  });
+  }) : rows = List<CountryLoadRow>.of(rows);
 
   final String reg;
   String driver;

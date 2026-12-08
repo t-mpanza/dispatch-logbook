@@ -32,7 +32,7 @@ class UpdateService {
       final info = await PackageInfo.fromPlatform();
       return 'v${info.version}';
     } catch (_) {
-      return 'v4.1.0';
+      return 'v4.1.1';
     }
   }
 
@@ -173,8 +173,12 @@ class UpdateService {
 
     final cBase = base(c).split('.').map((p) => int.tryParse(p) ?? 0).toList();
     final lBase = base(l).split('.').map((p) => int.tryParse(p) ?? 0).toList();
-    while (cBase.length < 3) cBase.add(0);
-    while (lBase.length < 3) lBase.add(0);
+    while (cBase.length < 3) {
+      cBase.add(0);
+    }
+    while (lBase.length < 3) {
+      lBase.add(0);
+    }
 
     for (var i = 0; i < 3; i++) {
       if (lBase[i] > cBase[i]) return true;

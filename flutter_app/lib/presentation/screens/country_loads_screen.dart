@@ -37,6 +37,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
   final List<PlannedInvoice> _fetched = [];
   final Set<String> _fetching = {};
   final Map<String, String> _fetchErrors = {};
+  final Set<String> _selectedDocs = {};
   bool _loading = true;
 
   @override
@@ -406,40 +407,107 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
         return;
       }
     }
+    // New customer: insert by quantity, biggest first (Sir Kiddow,
+    // 2026-12-08: inside a truck the customers start biggest → smallest).
     final row = CountryLoadRow(customerName: (inv.customerName ?? '').trim());
     row.invoices.add(inv);
-    sheet.rows.add(row);
+    final idx = sheet.rows.indexWhere((r) => r.totalTyres < row.totalTyres);
+    if (idx < 0) {
+      sheet.rows.add(row);
+    } else {
+      sheet.rows.insert(idx, row);
+    }
+  }
+
+  /// Bottom-sheet truck picker: assign docs to an EXISTING truck with one
+  /// tap, or create a new REG (Sir Kiddow, 2026-12-08: never type 50
+  /// REGs by hand).
+  Future<void> _pickTruck(List<PlannedInvoice> docs) async {
+    if (docs.isEmpty) return;
+    final regs = <String>{
+      for (final e in _trucks)
+        for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[])
+          if (!t.isManual && t.reg.isNotEmpty) t.reg,
+    }.toList();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.dynamicSurfaceRaised(context),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Text(
+                  'ASSIGN ${docs.length} TO…',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              for (final reg in regs)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.local_shipping_rounded,
+                    color: AppColors.infoStrong(context),
+                  ),
+                  title: Text(
+                    reg,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  onTap: () => Navigator.pop(context, reg),
+                ),
+              ListTile(
+                dense: true,
+                leading: Icon(
+                  Icons.add_rounded,
+                  color: AppColors.successStrong(context),
+                ),
+                title: Text(
+                  'NEW TRUCK (type the REG)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.successStrong(context),
+                  ),
+                ),
+                onTap: () => Navigator.pop(context, '__new__'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    if (choice == '__new__') {
+      final reg = await _promptNewReg();
+      if (reg == null || reg.isEmpty || !mounted) return;
+      for (final doc in docs) {
+        await _assign(doc, reg);
+      }
+    } else {
+      for (final doc in docs) {
+        await _assign(doc, choice);
+      }
+    }
+  }
+
+  Future<String?> _promptNewReg() async {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => const _RegPromptDialog(),
+    );
   }
 
   Future<void> _newTruck() async {
-    final controller = TextEditingController();
-    final reg = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('NEW COUNTRY TRUCK'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(
-            labelText: 'REG NUMBER (REG == TRUCK)',
-            isDense: true,
-          ),
-          onSubmitted: (v) => Navigator.pop(context, v.trim().toUpperCase()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim().toUpperCase()),
-            child: const Text('CREATE'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
+    final reg = await _promptNewReg();
     if (reg == null || reg.isEmpty || !mounted) return;
     final repo = context.read<EntryRepository>();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -642,9 +710,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _pendingInvs.isEmpty && _fetching.isEmpty
-                      ? () => _addInvs(_invController.text)
-                      : null,
+                  onPressed: () => _addInvs(_invController.text),
                   icon: const Icon(Icons.add_rounded, size: 16),
                   label: const Text('ADD'),
                 ),
@@ -681,30 +747,103 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
           ],
           if (_fetched.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Text(
-              'DEDICATE TO REG',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.1,
-                color: AppColors.dynamicTextMuted(context),
-              ),
+            Row(
+              children: [
+                Text(
+                  'DEDICATE TO REG',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.1,
+                    color: AppColors.dynamicTextMuted(context),
+                  ),
+                ),
+                const Spacer(),
+                if (_selectedDocs.isNotEmpty)
+                  TextButton(
+                    onPressed: () => setState(() => _selectedDocs.clear()),
+                    child: Text(
+                      'CLEAR (${_selectedDocs.length})',
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             for (final planned in _fetched)
               _AssignRow(
                 planned: planned,
-                regs: [
-                  for (final e in _trucks)
-                    for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[])
-                      if (!t.isManual && t.reg.isNotEmpty) t.reg,
-                ],
-                onAssign: (reg) => _assign(planned, reg),
+                selected: _selectedDocs.contains(planned.invoice.documentNo),
+                onToggleSelect: () => setState(() {
+                  _selectedDocs.contains(planned.invoice.documentNo)
+                      ? _selectedDocs.remove(planned.invoice.documentNo)
+                      : _selectedDocs.add(planned.invoice.documentNo);
+                }),
+                onAssign: () => _pickTruck([planned]),
                 onRemove: () => _removeFetched(planned),
               ),
+            if (_selectedDocs.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => _pickTruck([
+                    for (final p in _fetched)
+                      if (_selectedDocs.contains(p.invoice.documentNo)) p,
+                  ]),
+                  icon: const Icon(Icons.local_shipping_rounded, size: 16),
+                  label: Text('ASSIGN ${_selectedDocs.length} TO A TRUCK'),
+                ),
+              ),
+            ],
           ],
         ],
       ),
+    );
+  }
+}
+
+class _RegPromptDialog extends StatefulWidget {
+  const _RegPromptDialog();
+
+  @override
+  State<_RegPromptDialog> createState() => _RegPromptDialogState();
+}
+
+class _RegPromptDialogState extends State<_RegPromptDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('NEW COUNTRY TRUCK'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.characters,
+        decoration: const InputDecoration(
+          labelText: 'REG NUMBER (REG == TRUCK)',
+          isDense: true,
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v.trim().toUpperCase()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.pop(context, _controller.text.trim().toUpperCase()),
+          child: const Text('CREATE'),
+        ),
+      ],
     );
   }
 }
@@ -834,67 +973,67 @@ class _PlanChip extends StatelessWidget {
   }
 }
 
-class _AssignRow extends StatefulWidget {
+class _AssignRow extends StatelessWidget {
   const _AssignRow({
     required this.planned,
-    required this.regs,
+    required this.selected,
+    required this.onToggleSelect,
     required this.onAssign,
     required this.onRemove,
   });
 
   final PlannedInvoice planned;
-  final List<String> regs;
-  final void Function(String reg) onAssign;
+  final bool selected;
+  final VoidCallback onToggleSelect;
+  final VoidCallback onAssign;
   final VoidCallback onRemove;
 
   @override
-  State<_AssignRow> createState() => _AssignRowState();
-}
-
-class _AssignRowState extends State<_AssignRow> {
-  final TextEditingController _regController = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _regController.text = widget.planned.assignedReg ?? '';
-  }
-
-  @override
-  void dispose() {
-    _regController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final inv = widget.planned.invoice;
+    final inv = planned.invoice;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
       decoration: BoxDecoration(
-        color: AppColors.dynamicSurfaceSunk(context),
+        color: selected
+            ? AppColors.infoStrong(context).withValues(alpha: 0.1)
+            : AppColors.dynamicSurfaceSunk(context),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.dynamicBorder(context)),
+        border: Border.all(
+          color: selected
+              ? AppColors.infoStrong(context)
+              : AppColors.dynamicBorder(context),
+        ),
       ),
       child: Row(
         children: [
+          Checkbox(
+            value: selected,
+            onChanged: (_) => onToggleSelect(),
+            visualDensity: VisualDensity.compact,
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // The CUSTOMER is the identifier — front and centre.
                 Text(
-                  inv.documentNo,
+                  inv.customerName?.isNotEmpty == true
+                      ? inv.customerName!
+                      : '— UNKNOWN CUSTOMER —',
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w900,
-                    fontFamily: 'monospace',
                   ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${inv.customerName ?? '—'} · ${inv.totalTyres} tyres',
+                  '${inv.documentNo} · ${inv.totalTyres} tyres'
+                  '${planned.assignedReg != null ? ' · ${planned.assignedReg}' : ''}',
                   style: TextStyle(
                     fontSize: 10.5,
+                    fontFamily: 'monospace',
                     color: AppColors.dynamicTextMuted(context),
                   ),
                   maxLines: 1,
@@ -903,44 +1042,17 @@ class _AssignRowState extends State<_AssignRow> {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 96,
-            child: TextField(
-              controller: _regController,
-              textCapitalization: TextCapitalization.characters,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                fontFamily: 'monospace',
-              ),
-              decoration: InputDecoration(
-                hintText: 'REG',
-                hintStyle: TextStyle(
-                  fontSize: 10.5,
-                  color: AppColors.dynamicTextMuted(context),
-                ),
-                isDense: true,
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 6,
-                ),
-              ),
-              onSubmitted: (v) => widget.onAssign(v),
-            ),
-          ),
           IconButton(
-            onPressed: () => widget.onAssign(_regController.text),
+            onPressed: onAssign,
             icon: Icon(
-              Icons.check_circle_rounded,
-              color: AppColors.successStrong(context),
+              Icons.add_box_rounded,
+              color: AppColors.infoStrong(context),
             ),
-            tooltip: 'Assign to REG',
+            tooltip: 'Assign to a truck',
             visualDensity: VisualDensity.compact,
           ),
           IconButton(
-            onPressed: widget.onRemove,
+            onPressed: onRemove,
             icon: Icon(
               Icons.close_rounded,
               size: 18,
@@ -974,9 +1086,10 @@ class _TruckCard extends StatelessWidget {
     final loaded = trip?.quantityLoaded ?? 0;
     final total = trip?.targetQuantity ?? entry.expectedTotal ?? 0;
     final complete = total > 0 && loaded >= total;
-    final customers = trip?.countrySheetJson != null
-        ? _countRows(trip!.countrySheetJson!)
-        : 0;
+    final customerNames = trip?.countrySheetJson != null
+        ? _customerNames(trip!.countrySheetJson!)
+        : const <String>[];
+    final customers = customerNames.length;
     return Material(
       color: AppColors.dynamicSurfaceRaised(context),
       borderRadius: BorderRadius.circular(14),
@@ -1031,7 +1144,22 @@ class _TruckCard extends StatelessWidget {
                         fontSize: 11.5,
                         color: AppColors.dynamicTextMuted(context),
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                    if (customerNames.isNotEmpty)
+                      Text(
+                        customerNames.take(2).join(' · ') +
+                            (customerNames.length > 2
+                                ? ' +${customerNames.length - 2}'
+                                : ''),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppColors.infoStrong(context),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                   ],
                 ),
               ),
@@ -1058,12 +1186,16 @@ class _TruckCard extends StatelessWidget {
     );
   }
 
-  int _countRows(String raw) {
+  List<String> _customerNames(String raw) {
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
-      return (m['rows'] as List?)?.length ?? 0;
+      return [
+        for (final r in (m['rows'] as List? ?? const []))
+          if (r is Map<String, dynamic>)
+            r['customerName']?.toString() ?? '',
+      ];
     } catch (_) {
-      return 0;
+      return const [];
     }
   }
 }

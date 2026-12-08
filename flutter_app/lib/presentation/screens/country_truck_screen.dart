@@ -11,6 +11,7 @@ import '../../data/models/entry.dart';
 import '../../data/models/loading_sheet_trip.dart';
 import '../../data/repositories/entry_repository.dart';
 import '../../data/repositories/settings_repository.dart';
+import '../../data/services/database_service.dart';
 import '../../data/services/pdf_export_service.dart';
 import '../../dispatch/domain/country_loads.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
@@ -250,34 +251,10 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   // ── Mark number / REG / driver ────────────────────────────────────────
 
   Future<void> _editMarkNumber(CountryLoadRow row) async {
-    final controller = TextEditingController(text: row.markNumber ?? '');
     final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Mark number — ${row.customerName}'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'CHALK NUMBER (identifier only — never the order)',
-            isDense: true,
-          ),
-          onSubmitted: (v) => Navigator.pop(context, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('SAVE'),
-          ),
-        ],
-      ),
+      builder: (context) => _MarkNumberDialog(customerName: row.customerName, initial: row.markNumber ?? ''),
     );
-    controller.dispose();
     if (result == null || !mounted) return;
     setState(() => row.markNumber = result.isEmpty ? null : result);
     AppHaptics.light();
@@ -622,6 +599,31 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
 
   // ── Manual slip entry (no tag) ────────────────────────────────────────
 
+  /// Smart suggestions as you type — the first matching slips from the
+  /// CURRENT customer being loaded come first, then the rest of the
+  /// truck (Sir Kiddow, 2026-12-08: never type a whole slip number).
+  List<SlipTyre> _slipSuggestions(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final activeName = _activeRow?.customerName;
+    final active = <SlipTyre>[];
+    final rest = <SlipTyre>[];
+    for (final row in _sheet?.rows ?? const <CountryLoadRow>[]) {
+      for (final inv in row.invoices) {
+        for (final s in inv.slips) {
+          final slip = s.slipNumber?.toString() ?? '';
+          if (!slip.contains(q)) continue;
+          (row.customerName == activeName ? active : rest).add(s);
+        }
+      }
+    }
+    int rank(SlipTyre s) =>
+        (s.slipNumber?.toString().startsWith(q) ?? false) ? 0 : 1;
+    active.sort((a, b) => rank(a).compareTo(rank(b)));
+    rest.sort((a, b) => rank(a).compareTo(rank(b)));
+    return [...active, ...rest].take(6).toList();
+  }
+
   Future<void> _submitManual() async {
     final raw = _manualController.text.trim();
     if (raw.isEmpty) return;
@@ -647,16 +649,31 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     await _processUid(slip.uid!);
   }
 
-  // ── Remove invoice (CRUD) ─────────────────────────────────────────────
+  // ── Remove invoice (CRUD): back to STAGING, never deleted ─────────────
 
   Future<void> _removeInvoice(String inv) async {
+    final sheet = _sheet;
+    if (sheet == null) return;
+    // Find the invoice first — it goes back to the day's staging pool
+    // (Sir Kiddow, 2026-12-08: removing a staged doc must NOT delete it
+    // and force a re-stage).
+    CountryInvoice? invoice;
+    for (final row in sheet.rows) {
+      for (final i in row.invoices) {
+        if (i.documentNo == inv) {
+          invoice = i;
+          break;
+        }
+      }
+      if (invoice != null) break;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('REMOVE INVOICE?'),
+        title: const Text('REMOVE FROM TRUCK?'),
         content: Text(
-          '$inv\n\nIts tyres leave this truck. The backend is untouched — '
-          'only this sheet changes.',
+          '$inv goes back to the staging pool — nothing is deleted.\n\n'
+          'Reassign it from the COUNTRY screen.',
         ),
         actions: [
           TextButton(
@@ -677,17 +694,42 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final sheet = _sheet;
-    if (sheet == null) return;
     setState(() {
       for (final row in List.of(sheet.rows)) {
         row.invoices.removeWhere((i) => i.documentNo == inv);
         if (row.invoices.isEmpty) sheet.rows.remove(row);
       }
     });
+    if (invoice != null) {
+      await _returnToPlan(invoice);
+    }
     AppHaptics.medium();
     _ensureActive();
     _touch();
+  }
+
+  /// Put an invoice back into the day's staging pool (country_plan).
+  Future<void> _returnToPlan(CountryInvoice invoice) async {
+    final dayKey = _entry?.dayKey;
+    if (dayKey == null || dayKey.isEmpty) return;
+    Map<String, dynamic> m;
+    final raw = await DatabaseService.getCountryPlanData(dayKey);
+    try {
+      m = raw != null && raw.isNotEmpty
+          ? jsonDecode(raw) as Map<String, dynamic>
+          : <String, dynamic>{};
+    } catch (_) {
+      m = <String, dynamic>{};
+    }
+    final list = [
+      for (final item in (m['invoices'] as List? ?? const []))
+        if (item is Map<String, dynamic>) item,
+    ];
+    list.insert(0, {'invoice': invoice.toJson(), 'assignedReg': null});
+    await DatabaseService.saveCountryPlanData(
+      dayKey,
+      jsonEncode({'invoices': list}),
+    );
   }
 
   // ── Banner ────────────────────────────────────────────────────────────
@@ -1024,6 +1066,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   }
 
   Widget _buildManualCard(BuildContext context) {
+    final suggestions = _slipSuggestions(_manualController.text);
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1032,35 +1075,134 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _manualController,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                fontFamily: 'monospace',
-              ),
-              decoration: InputDecoration(
-                hintText: 'TYPE SLIP NUMBER — NO TAG?',
-                hintStyle: TextStyle(
-                  fontSize: 10.5,
-                  color: AppColors.dynamicTextMuted(context),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _manualController,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    fontFamily: 'monospace',
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'TYPE SLIP NUMBER — NO TAG?',
+                    hintStyle: TextStyle(
+                      fontSize: 10.5,
+                      color: AppColors.dynamicTextMuted(context),
+                    ),
+                    isDense: true,
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (v) => setState(() {}),
+                  onSubmitted: (_) => _submitManual(),
                 ),
-                isDense: true,
-                border: InputBorder.none,
               ),
-              onSubmitted: (_) => _submitManual(),
+              TextButton(
+                onPressed: _scanBusy ? null : _submitManual,
+                child: const Text('SCAN'),
+              ),
+            ],
+          ),
+          if (suggestions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Wrap(
+                spacing: 5,
+                runSpacing: 5,
+                children: [
+                  for (final s in suggestions)
+                    GestureDetector(
+                      onTap: () {
+                        AppHaptics.light();
+                        _manualController.text = s.slipNumber?.toString() ?? '';
+                        setState(() {});
+                        _submitManual();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.infoStrong(
+                            context,
+                          ).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: AppColors.infoStrong(
+                              context,
+                            ).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Text(
+                          '${s.slipNumber ?? ''} · ${s.displayLabel}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            fontFamily: 'monospace',
+                            color: AppColors.infoStrong(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          TextButton(
-            onPressed: _scanBusy ? null : _submitManual,
-            child: const Text('SCAN'),
-          ),
         ],
       ),
+    );
+  }
+}
+
+class _MarkNumberDialog extends StatefulWidget {
+  const _MarkNumberDialog({required this.customerName, required this.initial});
+
+  final String customerName;
+  final String initial;
+
+  @override
+  State<_MarkNumberDialog> createState() => _MarkNumberDialogState();
+}
+
+class _MarkNumberDialogState extends State<_MarkNumberDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Mark number — ${widget.customerName}'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'CHALK NUMBER (identifier only — never the order)',
+          isDense: true,
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('SAVE'),
+        ),
+      ],
     );
   }
 }
