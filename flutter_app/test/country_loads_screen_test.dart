@@ -1,21 +1,26 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dispatch_diary/core/utils/formatters.dart';
 import 'package:dispatch_diary/core/utils/scan_sounds.dart';
+import 'package:dispatch_diary/data/models/entry.dart';
+import 'package:dispatch_diary/data/models/loading_sheet_trip.dart';
+import 'package:dispatch_diary/data/repositories/entry_repository.dart';
 import 'package:dispatch_diary/data/services/database_service.dart';
 import 'package:dispatch_diary/data/services/pdf_export_service.dart';
 import 'package:dispatch_diary/dispatch/domain/country_loads.dart';
 import 'package:dispatch_diary/dispatch/models/slip_tyre.dart';
 import 'package:dispatch_diary/presentation/screens/country_loads_screen.dart';
+import 'package:dispatch_diary/presentation/screens/country_truck_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'dart:io';
 
-/// Country Loads — the day-shift sheet. INV entry, customer rows
-/// (1 to many), scan wiring, per-day persistence, printable PDF.
+/// Country Loads — REG == TRUCK. The home plans (preload) and lists the
+/// day's country trucks; each truck scans one customer at a time.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -24,44 +29,33 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     SharedPreferences.setMockInitialValues({'nfc_enabled': false});
     ScanSounds.enabled = false;
-    DatabaseService.dbFileNameOverride = 'country_loads_test.db';
+    DatabaseService.dbFileNameOverride = 'country_screens_test.db';
   });
 
   setUp(() async {
-    // Full isolation: drop any cached handle and the on-disk FFI file.
     await DatabaseService.resetForTests();
     try {
       final dir = await getDatabasesPath();
-      File(join(dir, 'country_loads_test.db')).deleteSync();
+      File(join(dir, 'country_screens_test.db')).deleteSync();
     } catch (_) {}
   });
 
   final today = AppFormatters.dayKey(DateTime.now());
 
-  CountryLoadSheet sampleSheet() => CountryLoadSheet(
-    dayKey: today,
-    despatchedBy: 'Theolus',
-    receivedBy: 'Bheki',
+  CountryTruckSheet sampleSheet() => CountryTruckSheet(
+    reg: 'HW72JS',
+    driver: 'Thabo',
     rows: [
       CountryLoadRow(customerName: 'EPS COURIERS SERVICES')
         ..markNumber = '2'
-        ..reg = 'HW72JS'
-        ..driver = 'Thabo'
         ..invoices.add(
           CountryInvoice(
             documentNo: 'INV2392908',
             customerName: 'EPS COURIERS SERVICES',
             total: 2,
             slips: [
-              SlipTyre(
-                uid: '1DCD7A9B091080',
-                slipNumber: 96975621,
-                size: '295/80R22.5',
-                make: 'AEOLUS',
-                loaded: 1,
-                previousReg: 'HW72JS',
-              ),
-              SlipTyre(uid: '1DCD7A9B091081', slipNumber: 96975622),
+              SlipTyre(uid: 'AAA', slipNumber: 96975621, loaded: 1),
+              SlipTyre(uid: 'BBB', slipNumber: 96975622),
             ],
           ),
         ),
@@ -72,136 +66,151 @@ void main() {
             documentNo: 'INV2393200',
             customerName: 'KANYI ILANGA TRADING',
             total: 1,
-            slips: [SlipTyre(uid: '1DBA0297021080', slipNumber: 98962067)],
+            slips: [SlipTyre(uid: 'CCC', slipNumber: 98962067)],
           ),
         ),
     ],
   );
 
-  Future<void> pumpScreen(WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(390, 1600));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      const MaterialApp(home: CountryLoadsScreen()),
+  Future<Entry> seedTruck({String reg = 'HW72JS'}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final sheet = CountryTruckSheet(
+      reg: reg,
+      driver: 'Thabo',
+      rows: sampleSheet().rows,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    await tester.pump();
+    final entry = Entry(
+      id: 'country-$reg',
+      title: 'COUNTRY · $reg',
+      tags: const ['country'],
+      notes: const [],
+      attachments: const [],
+      loadingSheetTrips: [
+        LoadingSheetTrip(
+          id: 'trip-$reg',
+          entryId: 'country-$reg',
+          reg: reg,
+          driverName: 'Thabo',
+          tripId: 'COUNTRY',
+          quantityLoaded: sheet.loadedTyres,
+          targetQuantity: sheet.totalTyres,
+          startTime: now,
+          createdAt: now,
+          countrySheetJson: jsonEncode(sheet.toJson()),
+        ),
+      ],
+      createdAt: now,
+      updatedAt: now,
+      dayKey: today,
+      monthKey: AppFormatters.monthKey(DateTime.now()),
+      yearKey: AppFormatters.yearKey(DateTime.now()),
+    );
+    await DatabaseService.insertOrUpdateEntry(entry);
+    return entry;
   }
 
-  testWidgets('renders the skeleton: INV entry, empty customers, no print',
-      (tester) async {
+  Widget wrapHome() {
+    return ChangeNotifierProvider<EntryRepository>(
+      create: (_) => EntryRepository(),
+      child: const MaterialApp(home: CountryLoadsScreen()),
+    );
+  }
+
+  Widget wrapTruck(String entryId) {
+    return ChangeNotifierProvider<EntryRepository>(
+      create: (_) => EntryRepository(),
+      child: MaterialApp(home: CountryTruckScreen(entryId: entryId)),
+    );
+  }
+
+  testWidgets('home renders plan + stats + truck cards', (tester) async {
     await tester.runAsync(() async {
-      await pumpScreen(tester);
-      expect(find.text('COUNTRY LOADS'), findsOneWidget);
-      expect(find.text('INV NUMBERS'), findsOneWidget);
-      expect(find.text('FETCH'), findsOneWidget);
-      expect(find.text('CUSTOMERS'), findsOneWidget);
-      expect(find.textContaining('Add INV numbers above'), findsOneWidget);
-      // No rows → PRINT is disabled.
-      final printButton = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, 'PRINT'),
-      );
-      expect(printButton.onPressed, isNull);
-      // No cash features (invoice scope only).
-      expect(find.textContaining('CASH'), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  testWidgets('restores the persisted day sheet with rows and totals',
-      (tester) async {
-    await tester.runAsync(() async {
-      await DatabaseService.saveCountryLoadsData(
-        today,
-        jsonEncode(sampleSheet().toJson()),
-      );
-      await pumpScreen(tester);
-
-      expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
-      expect(find.text('KANYI ILANGA TRADING'), findsOneWidget);
-      expect(find.text('1/2'), findsOneWidget); // EPS loaded/total
-      expect(find.text('0/1'), findsOneWidget); // KANYI loaded/total
-      expect(find.text('1/3 LOADED'), findsOneWidget); // summary strip
-      // Restored despatcher/receiver persist for the print dialog.
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  testWidgets('row REG edit persists to the day sheet', (tester) async {
-    await tester.runAsync(() async {
-      await DatabaseService.saveCountryLoadsData(
-        today,
-        jsonEncode(sampleSheet().toJson()),
-      );
-      await pumpScreen(tester);
-
-      await tester.enterText(
-        find.widgetWithText(TextField, 'REG').first,
-        'mn05xngp',
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await tester.pump();
-
-      final raw = await DatabaseService.getCountryLoadsData(today);
-      final restored = CountryLoadSheet.fromJson(
-        jsonDecode(raw!) as Map<String, dynamic>,
-      );
-      final eps = restored.rows
-          .firstWhere((r) => r.customerName == 'EPS COURIERS SERVICES');
-      expect(eps.reg, 'MN05XNGP'); // uppercased
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  testWidgets('print sheet: columns, rows, despatched/received, PRINT',
-      (tester) async {
-    await tester.runAsync(() async {
-      await DatabaseService.saveCountryLoadsData(
-        today,
-        jsonEncode(sampleSheet().toJson()),
-      );
-      await pumpScreen(tester);
-
-      await tester.tap(find.widgetWithText(TextButton, 'PRINT'));
+      await seedTruck();
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(wrapHome());
       await Future<void>.delayed(const Duration(milliseconds: 400));
       await tester.pump();
 
-      expect(find.text('PRINT SHEET'), findsOneWidget);
-      expect(find.text('COLUMNS'), findsOneWidget);
-      expect(find.text('CUSTOMER ROWS'), findsOneWidget);
-      expect(find.text('DESPATCHED BY'), findsOneWidget);
-      expect(find.text('RECEIVED BY'), findsOneWidget);
-      // Restored names prefilled in the print dialog.
-      expect(find.text('Theolus'), findsOneWidget);
-      expect(find.text('Bheki'), findsOneWidget);
-      // Row chips carry chalk number + customer.
-      expect(find.text('2 EPS COURIERS SERVICES'), findsOneWidget);
-      expect(find.text('7 KANYI ILANGA TRADING'), findsOneWidget);
+      expect(find.text('COUNTRY LOADS'), findsOneWidget);
+      expect(find.text('PRELOAD INVS'), findsOneWidget);
+      expect(find.text('FETCH'), findsOneWidget);
+      expect(find.text('1 TRUCKS'), findsOneWidget);
+      expect(find.text('1/3 LOADED'), findsOneWidget);
+      expect(find.text('COUNTRY · HW72JS'), findsOneWidget);
+      expect(find.text('2 customers · Thabo'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
 
-  testWidgets('manual slip entry with no matching sheet shows loud banner',
+  testWidgets('tapping a truck opens its sheet with scan order + NOW LOADING',
       (tester) async {
     await tester.runAsync(() async {
-      await pumpScreen(tester);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'TYPE SLIP NUMBER — NO TAG?'),
-        '12345',
-      );
-      await tester.tap(find.widgetWithText(TextButton, 'SCAN'));
+      await seedTruck();
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(wrapHome());
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      await tester.tap(find.text('COUNTRY · HW72JS'));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 300));
       await tester.pump();
-      expect(find.text('Slip not on this sheet'), findsOneWidget);
+
+      expect(find.byType(CountryTruckScreen), findsOneWidget);
+      expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
+      expect(find.text('KANYI ILANGA TRADING'), findsOneWidget);
+      // EPS is incomplete → NOW LOADING highlights it (1/2 loaded).
+      expect(find.text('1/2'), findsOneWidget);
+      expect(find.text('0/1'), findsOneWidget);
+      expect(find.textContaining('NOW LOADING'), findsOneWidget);
+      // Drag handles + arrows present for ordering.
+      expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
+      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });
 
-  group('Country Loads PDF', () {
-    test('generates a landscape sheet with the selected columns and rows',
-        () async {
+  testWidgets('arrow reorder persists to the entry sheet JSON',
+      (tester) async {
+    await tester.runAsync(() async {
+      await seedTruck();
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(wrapTruck('country-HW72JS'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tester.pump();
+
+      // Move the first row (EPS) down one position.
+      final downArrows = find.byIcon(Icons.keyboard_arrow_down_rounded);
+      await tester.tap(downArrows.first);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      final entry = await DatabaseService.getEntryById('country-HW72JS');
+      final trip = entry!.loadingSheetTrips!.first;
+      final sheet = CountryTruckSheet.fromJson(
+        jsonDecode(trip.countrySheetJson!) as Map<String, dynamic>,
+      );
+      expect(
+        [for (final r in sheet.rows) r.customerName],
+        ['KANYI ILANGA TRADING', 'EPS COURIERS SERVICES'],
+      );
+      // The tally rides the entry too.
+      expect(trip.quantityLoaded, 1);
+      expect(trip.targetQuantity, 3);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Country Loads PDF (per truck)', () {
+    test('generates with REG + driver in the header', () async {
       final options = CountryLoadPrintOptions(
-        dayKey: today,
+        reg: 'HW72JS',
+        driver: 'Thabo',
+        dayKey: '2026-12-08',
         despatchedBy: 'Theolus',
         receivedBy: 'Bheki',
         columns: const [
@@ -221,7 +230,7 @@ void main() {
 
     test('row selection filters the printed subset', () {
       final options = CountryLoadPrintOptions(
-        dayKey: today,
+        reg: 'HW72JS',
         despatchedBy: '',
         receivedBy: '',
         columns: const [CountryLoadColumn.customer],

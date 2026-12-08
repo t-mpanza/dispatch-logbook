@@ -39,20 +39,19 @@ class CountryInvoice {
   );
 }
 
-/// One CUSTOMER row on the country-loads sheet — 1 customer to many INVs
-/// (Sir Kiddow, 2026-12-07: the customer name is the identifier; the
-/// chalk number GROUPS the tyres — completeness per customer, free order
-/// between customers).
+/// One CUSTOMER row on a truck's country-loads sheet — 1 customer to
+/// many INVs (Sir Kiddow, 2026-12-07: the customer name is the
+/// identifier; the chalk number GROUPS the tyres — completeness per
+/// customer, free order between customers).
 class CountryLoadRow {
   CountryLoadRow({required this.customerName});
 
   final String customerName;
   final List<CountryInvoice> invoices = [];
 
-  /// The chalk/marking number — one per customer per day (not permanent).
+  /// The chalk/marking number — one per customer per day, NOT used for
+  /// ordering (Sir Kiddow, 2026-12-08: it is a pure identifier).
   String? markNumber;
-  String reg = '';
-  String driver = '';
 
   int get totalTyres => invoices.fold(0, (s, i) => s + i.totalTyres);
   int get loadedTyres => invoices.fold(0, (s, i) => s + i.loadedCount);
@@ -61,18 +60,12 @@ class CountryLoadRow {
   Map<String, dynamic> toJson() => {
     'customerName': customerName,
     'markNumber': markNumber,
-    'reg': reg,
-    'driver': driver,
     'invoices': [for (final i in invoices) i.toJson()],
   };
 
   factory CountryLoadRow.fromJson(Map<String, dynamic> m) {
-    final row = CountryLoadRow(
-      customerName: m['customerName'] as String? ?? '',
-    )
-      ..markNumber = m['markNumber'] as String?
-      ..reg = m['reg'] as String? ?? ''
-      ..driver = m['driver'] as String? ?? '';
+    final row = CountryLoadRow(customerName: m['customerName'] as String? ?? '')
+      ..markNumber = m['markNumber'] as String?;
     for (final inv in (m['invoices'] as List? ?? const [])) {
       if (inv is Map<String, dynamic>) {
         row.invoices.add(CountryInvoice.fromJson(inv));
@@ -82,44 +75,69 @@ class CountryLoadRow {
   }
 }
 
-/// The whole country-loads day sheet — persisted per day, reopenable,
-/// printable. One sheet per day (Sir Kiddow, 2026-12-07).
-class CountryLoadSheet {
-  CountryLoadSheet({
-    required this.dayKey,
-    this.rows = const [],
+/// ONE TRUCK's country-loads sheet. REG == TRUCK: the REG owns the
+/// entry (Sir Kiddow, 2026-12-08) — entries represent trucks, so each
+/// REG is its own sheet, persisted on its own entry.
+///
+/// Row order = the SCAN ORDER (top to bottom). The list order is the
+/// only ordering signal; mark numbers never reorder anything.
+class CountryTruckSheet {
+  CountryTruckSheet({
+    required this.reg,
+    this.driver = '',
     this.despatchedBy = '',
     this.receivedBy = '',
+    this.rows = const [],
     this.updatedAt,
   });
 
-  final String dayKey;
-  final List<CountryLoadRow> rows;
+  final String reg;
+  String driver;
   String despatchedBy;
   String receivedBy;
+  final List<CountryLoadRow> rows;
   int? updatedAt;
 
   int get totalTyres => rows.fold(0, (s, r) => s + r.totalTyres);
   int get loadedTyres => rows.fold(0, (s, r) => s + r.loadedTyres);
 
+  /// The next row to load — the first incomplete row in scan order.
+  CountryLoadRow? get nextUp {
+    for (final row in rows) {
+      if (!row.isComplete) return row;
+    }
+    return null;
+  }
+
   Map<String, dynamic> toJson() => {
-    'dayKey': dayKey,
+    'reg': reg,
+    'driver': driver,
     'despatchedBy': despatchedBy,
     'receivedBy': receivedBy,
     'updatedAt': updatedAt,
     'rows': [for (final r in rows) r.toJson()],
   };
 
-  factory CountryLoadSheet.fromJson(Map<String, dynamic> m) => CountryLoadSheet(
-    dayKey: m['dayKey'] as String? ?? '',
-    despatchedBy: m['despatchedBy'] as String? ?? '',
-    receivedBy: m['receivedBy'] as String? ?? '',
-    updatedAt: (m['updatedAt'] as num?)?.toInt(),
-    rows: [
-      for (final r in (m['rows'] as List? ?? const []))
-        if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
-    ],
-  );
+  factory CountryTruckSheet.fromJson(Map<String, dynamic> m) =>
+      CountryTruckSheet(
+        reg: m['reg'] as String? ?? '',
+        driver: m['driver'] as String? ?? '',
+        despatchedBy: m['despatchedBy'] as String? ?? '',
+        receivedBy: m['receivedBy'] as String? ?? '',
+        updatedAt: (m['updatedAt'] as num?)?.toInt(),
+        rows: [
+          for (final r in (m['rows'] as List? ?? const []))
+            if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
+        ],
+      );
+}
+
+/// An INV fetched during the PLAN phase, not yet dedicated to a REG.
+class PlannedInvoice {
+  PlannedInvoice({required this.invoice, this.assignedReg});
+
+  final CountryInvoice invoice;
+  String? assignedReg;
 }
 
 /// Pure aggregation: INVs → customer rows. Deterministic and testable.

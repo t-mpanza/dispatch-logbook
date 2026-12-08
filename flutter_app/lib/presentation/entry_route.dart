@@ -5,6 +5,7 @@ import 'screens/entry_detail_screen.dart';
 import 'screens/scraps_screen.dart';
 import 'screens/stocks_entry_detail_screen.dart';
 import 'screens/truck_screen.dart';
+import 'screens/country_truck_screen.dart';
 
 /// Smart entry detection: STOCKS (IBT) entries get their dedicated screen,
 /// SCRAPS entries get the scrap run-out screen, everything else uses the
@@ -21,6 +22,14 @@ bool isStocksEntry(Entry entry) {
 bool isScrapsEntry(Entry entry) {
   if (entry.title.trim().toUpperCase() == 'SCRAPS') return true;
   return entry.tags.any((t) => t.toLowerCase() == 'scraps');
+}
+
+/// COUNTRY LOADS entries — REG == TRUCK (Sir Kiddow, 2026-12-08): each
+/// entry is one country truck, tagged 'country'.
+bool isCountryEntry(Entry entry) {
+  if (entry.tags.any((t) => t.toLowerCase() == 'country')) return true;
+  return entry.loadingSheetTrips?.any((t) => t.countrySheetJson != null) ??
+      false;
 }
 
 /// Route an entry to the correct detail screen without the flicker of
@@ -46,11 +55,13 @@ void openEntryDetail(BuildContext context, Entry entry) {
     MaterialPageRoute(
       builder: (_) => isScrapsEntry(entry)
           ? ScrapsScreen(entryId: entry.id)
-          : isStocksEntry(entry)
-              ? StocksEntryDetailScreen(entryId: entry.id)
-              : isStandaloneTripEntry(entry)
-                  ? TruckScreen(entryId: entry.id)
-                  : EntryDetailScreen(entryId: entry.id),
+          : isCountryEntry(entry)
+              ? CountryTruckScreen(entryId: entry.id)
+              : isStocksEntry(entry)
+                  ? StocksEntryDetailScreen(entryId: entry.id)
+                  : isStandaloneTripEntry(entry)
+                      ? TruckScreen(entryId: entry.id)
+                      : EntryDetailScreen(entryId: entry.id),
     ),
   );
 }
@@ -63,11 +74,13 @@ void openEntryDetailReplacing(BuildContext context, Entry entry) {
     MaterialPageRoute(
       builder: (_) => isScrapsEntry(entry)
           ? ScrapsScreen(entryId: entry.id)
-          : isStocksEntry(entry)
-              ? StocksEntryDetailScreen(entryId: entry.id)
-              : isStandaloneTripEntry(entry)
-                  ? TruckScreen(entryId: entry.id)
-                  : EntryDetailScreen(entryId: entry.id),
+          : isCountryEntry(entry)
+              ? CountryTruckScreen(entryId: entry.id)
+              : isStocksEntry(entry)
+                  ? StocksEntryDetailScreen(entryId: entry.id)
+                  : isStandaloneTripEntry(entry)
+                      ? TruckScreen(entryId: entry.id)
+                      : EntryDetailScreen(entryId: entry.id),
     ),
   );
 }

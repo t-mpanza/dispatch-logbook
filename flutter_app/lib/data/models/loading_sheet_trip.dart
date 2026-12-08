@@ -23,6 +23,11 @@ class LoadingSheetTrip {
   /// string of [{stream, documentNo, customer, slips:[SlipTyre...]}].
   final String? manifestJson;
 
+  /// The COUNTRY LOADS sheet of THIS truck — REG == TRUCK (Sir Kiddow,
+  /// 2026-12-08): a JSON string of CountryTruckSheet {reg, driver, rows}.
+  /// Rides the entry, so it syncs with everything else.
+  final String? countrySheetJson;
+
   const LoadingSheetTrip({
     required this.id,
     this.entryId,
@@ -41,6 +46,7 @@ class LoadingSheetTrip {
     required this.createdAt,
     this.ibtDocuments,
     this.manifestJson,
+    this.countrySheetJson,
   });
 
   bool get hasIbtDocuments => ibtDocuments != null && ibtDocuments!.isNotEmpty;
@@ -124,6 +130,8 @@ class LoadingSheetTrip {
     bool clearIbtDocuments = false,
     String? manifestJson,
     bool clearManifestJson = false,
+    String? countrySheetJson,
+    bool clearCountrySheetJson = false,
   }) {
     return LoadingSheetTrip(
       id: id ?? this.id,
@@ -149,6 +157,9 @@ class LoadingSheetTrip {
       manifestJson: clearManifestJson
           ? null
           : (manifestJson ?? this.manifestJson),
+      countrySheetJson: clearCountrySheetJson
+          ? null
+          : (countrySheetJson ?? this.countrySheetJson),
     );
   }
 
@@ -171,6 +182,7 @@ class LoadingSheetTrip {
       'createdAt': createdAt,
       'ibtDocuments': ibtDocuments?.map((e) => e.toMap()).toList(),
       'manifestJson': manifestJson,
+      'countrySheetJson': countrySheetJson,
     };
   }
 
@@ -195,6 +207,7 @@ class LoadingSheetTrip {
       id: map['id']?.toString() ?? '',
       entryId: map['entryId']?.toString(),
       manifestJson: map['manifestJson']?.toString(),
+      countrySheetJson: map['countrySheetJson']?.toString(),
       reg: (map['reg']?.toString() ?? '').toUpperCase(),
       driverName: map['driverName']?.toString() ?? '',
       tripId: map['tripId']?.toString() ?? '',

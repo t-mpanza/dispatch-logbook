@@ -36,7 +36,7 @@ class DatabaseService {
       path,
       // v4.0.0 baseline: schema version stays ABOVE the v8 databases
       // the 3.9.x builds created, so devices roll back without data loss.
-      version: 11,
+      version: 12,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE entries (
@@ -135,6 +135,13 @@ class DatabaseService {
             updated_at INTEGER NOT NULL
           )
         ''');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS country_plan (
+            day_key TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )
+        ''');
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -209,6 +216,17 @@ class DatabaseService {
         if (oldVersion < 11) {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS country_loads (
+              day_key TEXT PRIMARY KEY,
+              data TEXT NOT NULL,
+              updated_at INTEGER NOT NULL
+            )
+          ''');
+        }
+        // v12: Country Loads PLAN — pending INVs not yet dedicated to a
+        // REG (preload phase, Sir Kiddow 2026-12-08).
+        if (oldVersion < 12) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS country_plan (
               day_key TEXT PRIMARY KEY,
               data TEXT NOT NULL,
               updated_at INTEGER NOT NULL
@@ -610,5 +628,43 @@ class DatabaseService {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  /// Legacy day-sheet removal — after migration into per-REG entries.
+  static Future<void> deleteCountryLoadsData(String dayKey) async {
+    final db = await database;
+    await db.delete('country_loads', where: 'day_key = ?', whereArgs: [dayKey]);
+  }
+
+  // ── Country Loads PLAN (pending INVs, not yet on a REG — v12) ─────────
+
+  static Future<String?> getCountryPlanData(String dayKey) async {
+    final db = await database;
+    final maps = await db.query(
+      'country_plan',
+      where: 'day_key = ?',
+      whereArgs: [dayKey],
+      limit: 1,
+    );
+    if (maps.isEmpty) return null;
+    return maps.first['data'] as String?;
+  }
+
+  static Future<void> saveCountryPlanData(String dayKey, String data) async {
+    final db = await database;
+    await db.insert(
+      'country_plan',
+      {
+        'day_key': dayKey,
+        'data': data,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<void> deleteCountryPlanData(String dayKey) async {
+    final db = await database;
+    await db.delete('country_plan', where: 'day_key = ?', whereArgs: [dayKey]);
   }
 }

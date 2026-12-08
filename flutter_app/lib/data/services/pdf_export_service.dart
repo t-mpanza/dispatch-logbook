@@ -20,11 +20,13 @@ enum CountryLoadColumn {
 }
 
 /// Everything the printed country-loads sheet needs — the column set, the
-/// customer-row subset (only the tyres on the truck) and the sign-off
-/// names (Sir Kiddow, 2026-12-07).
+/// customer-row subset and the sign-off names (Sir Kiddow, 2026-12-07).
+/// REG == TRUCK (Sir Kiddow, 2026-12-08): one sheet per truck.
 class CountryLoadPrintOptions {
   const CountryLoadPrintOptions({
-    required this.dayKey,
+    required this.reg,
+    this.driver = '',
+    this.dayKey = '',
     required this.despatchedBy,
     required this.receivedBy,
     required this.columns,
@@ -32,6 +34,8 @@ class CountryLoadPrintOptions {
     required this.rows,
   });
 
+  final String reg;
+  final String driver;
   final String dayKey;
   final String despatchedBy;
   final String receivedBy;
@@ -263,7 +267,7 @@ class PdfExportService {
     final data = <List<String>>[
       for (final row in rows)
         [
-          for (final c in columns) _countryCell(row, c),
+          for (final c in columns) _countryCell(row, c, options),
           row.invoices.map((i) => i.documentNo).join(', '),
         ],
     ];
@@ -300,12 +304,23 @@ class PdfExportService {
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
                     pw.Text(
-                      'DATE: ${options.dayKey}',
+                      'TRUCK: ${options.reg.isEmpty ? '___________' : options.reg}'
+                      '${options.driver.isEmpty ? '' : '  ·  DRIVER: ${options.driver}'}',
                       style: pw.TextStyle(
                         fontSize: 11,
                         fontWeight: pw.FontWeight.bold,
                       ),
                     ),
+                    if (options.dayKey.isNotEmpty) ...[
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        'DATE: ${options.dayKey}',
+                        style: pw.TextStyle(
+                          fontSize: 10,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ],
                     pw.SizedBox(height: 2),
                     pw.Text(
                       'DESPATCHED BY: ${options.despatchedBy.isEmpty ? '___________' : options.despatchedBy}',
@@ -403,14 +418,18 @@ class PdfExportService {
     return pdf.save();
   }
 
-  static String _countryCell(CountryLoadRow row, CountryLoadColumn c) {
+  static String _countryCell(
+    CountryLoadRow row,
+    CountryLoadColumn c,
+    CountryLoadPrintOptions options,
+  ) {
     return switch (c) {
       CountryLoadColumn.number => row.markNumber ?? '',
       CountryLoadColumn.customer => row.customerName,
       CountryLoadColumn.total => '${row.totalTyres}',
       CountryLoadColumn.loaded => '${row.loadedTyres}',
-      CountryLoadColumn.reg => row.reg,
-      CountryLoadColumn.driver => row.driver,
+      CountryLoadColumn.reg => options.reg,
+      CountryLoadColumn.driver => options.driver,
     };
   }
 

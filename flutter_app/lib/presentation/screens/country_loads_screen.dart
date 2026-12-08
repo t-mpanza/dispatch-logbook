@@ -1,33 +1,26 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
-import '../../core/utils/scan_sounds.dart';
-import '../../data/repositories/settings_repository.dart';
+import '../../core/utils/id_generator.dart';
+import '../../data/models/entry.dart';
+import '../../data/models/loading_sheet_trip.dart';
+import '../../data/repositories/entry_repository.dart';
 import '../../data/services/database_service.dart';
-import '../../data/services/pdf_export_service.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/country_loads.dart';
-import '../../dispatch/hardware/nfc_scan_service.dart';
-import '../../dispatch/ibt_scan_api.dart';
-import '../../dispatch/models/slip_tyre.dart';
+import 'country_truck_screen.dart';
 
-/// COUNTRY LOADS — the separate UI for the day-shift's delegated
-/// nightshift loading (Sir Kiddow, 2026-12-07).
+/// COUNTRY LOADS home — the day's country trucks + the PLAN phase.
 ///
-/// Flow: paste INV numbers → the app fetches each invoice BLOCK (the
-/// customer lives there) → one row per customer (1 to many INVs) → the
-/// chalk/marking number, REG and driver are entered per customer → the
-/// SHEET IS THE SCANNER: each scanned tyre maps uid → INV → customer row
-/// and the row ticks up loaded/total. Backend commits are the normal
-/// per-INV commits; only the categorization is internal.
-///
-/// Persists per day (SQLite v11) — reopenable, printable (landscape
-/// PDF with column + row selection, Despatched by / Received by).
+/// REG == TRUCK (Sir Kiddow, 2026-12-08): every country truck is its own
+/// entry. The PLAN phase lets you PRELOAD INVs — fetch them and dedicate
+/// each to a REG before scanning starts. Entries feed the day's sheet,
+/// history and cross-device sync like every other entry.
 class CountryLoadsScreen extends StatefulWidget {
   const CountryLoadsScreen({super.key});
 
@@ -36,115 +29,206 @@ class CountryLoadsScreen extends StatefulWidget {
 }
 
 class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
-  final NfcScanService _nfc = NfcScanService();
   final TextEditingController _invController = TextEditingController();
-  final TextEditingController _manualController = TextEditingController();
-  StreamSubscription<String>? _scanSub;
 
-  String _dayKey = '';
-  List<CountryLoadRow> _rows = [];
+  String _dayKey = AppFormatters.dayKey(DateTime.now());
+  List<Entry> _trucks = [];
   final List<String> _pendingInvs = [];
+  final List<PlannedInvoice> _fetched = [];
   final Set<String> _fetching = {};
   final Map<String, String> _fetchErrors = {};
-  final Set<String> _open = {};
-  final Set<String> _complete = {}; // customers finished this session
-
   bool _loading = true;
-  bool _scanArmed = false;
-  bool _scanBusy = false;
-  String? _pendingUid;
-  String? _banner;
-  bool _bannerOk = false;
-  Timer? _bannerTimer;
-  int? _operatorId;
-  String? _operatorFailure;
-  String? _operatorName;
 
   @override
   void initState() {
     super.initState();
-    _dayKey = AppFormatters.dayKey(DateTime.now());
-    unawaited(_loadPersisted());
-    _scanSub = _nfc.scans.listen(_handleScan);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_armScan(announceFailure: false));
-    });
+    _load();
   }
 
-  @override
-  void dispose() {
-    _bannerTimer?.cancel();
-    unawaited(_nfc.stop());
-    unawaited(_scanSub?.cancel());
-    _invController.dispose();
-    _manualController.dispose();
-    super.dispose();
-  }
+  bool get _isToday => _dayKey == AppFormatters.dayKey(DateTime.now());
 
-  // ── Persistence (one sheet per day) ────────────────────────────────────
-
-  CountryLoadSheet get _sheet => CountryLoadSheet(
-    dayKey: _dayKey,
-    rows: _rows,
-    despatchedBy: _despatchedByController.text.trim(),
-    receivedBy: _receivedByController.text.trim(),
-    updatedAt: DateTime.now().millisecondsSinceEpoch,
-  );
-
-  late final TextEditingController _despatchedByController =
-      TextEditingController();
-  late final TextEditingController _receivedByController =
-      TextEditingController();
-
-  Future<void> _loadPersisted() async {
-    String? data;
-    try {
-      data = await DatabaseService.getCountryLoadsData(_dayKey);
-    } catch (_) {}
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    await _migrateLegacy(_dayKey);
+    final entries = await DatabaseService.getEntriesByDay(_dayKey);
+    if (!mounted) return;
+    final plan = await _loadPlan();
     if (!mounted) return;
     setState(() {
-      if (data != null) {
-        try {
-          final sheet = CountryLoadSheet.fromJson(
-            jsonDecode(data) as Map<String, dynamic>,
-          );
-          _rows = List.of(sheet.rows);
-          _despatchedByController.text = sheet.despatchedBy;
-          _receivedByController.text = sheet.receivedBy;
-          for (final row in _rows) {
-            for (final inv in row.invoices) {
-              _pendingInvs.remove(inv.documentNo);
-            }
-          }
-        } catch (_) {}
-      }
+      _trucks = [
+        for (final e in entries)
+          if (e.tags.any((t) => t.toLowerCase() == 'country')) e,
+      ];
+      _fetched
+        ..clear()
+        ..addAll(plan);
       _loading = false;
     });
   }
 
-  Future<void> _persist() async {
-    final sheet = _sheet;
-    try {
-      await DatabaseService.saveCountryLoadsData(
-        _dayKey,
-        jsonEncode(sheet.toJson()),
-      );
-    } catch (_) {}
+  void _shiftDay(int days) {
+    AppHaptics.light();
+    final current = DateTime.tryParse(_dayKey) ?? DateTime.now();
+    final shifted = current.add(Duration(days: days));
+    if (shifted.isAfter(DateTime.now())) return;
+    final next = AppFormatters.dayKey(shifted);
+    if (next == _dayKey) return;
+    setState(() => _dayKey = next);
+    _load();
   }
 
-  // ── INV entry + fetch ──────────────────────────────────────────────────
+  // ── Legacy migration: one v11 day sheet → per-REG entries ─────────────
+
+  Future<void> _migrateLegacy(String dayKey) async {
+    // Capture the repo before any await — the context must not cross gaps.
+    final repo = context.read<EntryRepository>();
+    final raw = await DatabaseService.getCountryLoadsData(dayKey);
+    if (raw == null || !mounted) return;
+    final existing = (await DatabaseService.getEntriesByDay(dayKey))
+        .where((e) => e.tags.any((t) => t.toLowerCase() == 'country'));
+    if (existing.isNotEmpty) return;
+    Map<String, dynamic> old;
+    try {
+      old = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final byReg = <String, List<Map<String, dynamic>>>{};
+    String despatched = '';
+    String received = '';
+    despatched = old['despatchedBy']?.toString() ?? '';
+    received = old['receivedBy']?.toString() ?? '';
+    for (final r in (old['rows'] as List? ?? const [])) {
+      if (r is! Map<String, dynamic>) continue;
+      final reg = (r['reg']?.toString() ?? '').trim().toUpperCase();
+      byReg.putIfAbsent(reg.isEmpty ? 'UNASSIGNED' : reg, () => []).add(r);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final entry in byReg.entries) {
+      final reg = entry.key;
+      final rows = <CountryLoadRow>[];
+      var driver = '';
+      for (final r in entry.value) {
+        driver = r['driver']?.toString() ?? driver;
+        final row = CountryLoadRow(customerName: r['customerName']?.toString() ?? '')
+          ..markNumber = r['markNumber']?.toString();
+        for (final inv in (r['invoices'] as List? ?? const [])) {
+          if (inv is Map<String, dynamic>) {
+            row.invoices.add(CountryInvoice.fromJson(inv));
+          }
+        }
+        if (row.customerName.isNotEmpty) rows.add(row);
+      }
+      if (rows.isEmpty) continue;
+      final sheet = CountryTruckSheet(
+        reg: reg == 'UNASSIGNED' ? '' : reg,
+        driver: driver,
+        despatchedBy: despatched,
+        receivedBy: received,
+        rows: rows,
+      );
+      final trip = LoadingSheetTrip(
+        id: IdGenerator.generate(),
+        reg: sheet.reg,
+        driverName: driver,
+        tripId: 'COUNTRY',
+        quantityLoaded: sheet.loadedTyres,
+        targetQuantity: sheet.totalTyres > 0 ? sheet.totalTyres : null,
+        startTime: now,
+        createdAt: now,
+        countrySheetJson: jsonEncode(sheet.toJson()),
+      );
+      await repo.saveEntry(Entry(
+        id: IdGenerator.generate(),
+        title: sheet.reg.isEmpty ? 'COUNTRY' : 'COUNTRY · ${sheet.reg}',
+        tags: const ['country'],
+        notes: const [],
+        attachments: const [],
+        loadingSheetTrips: [trip],
+        expectedTotal: sheet.totalTyres > 0 ? sheet.totalTyres : null,
+        createdAt: now,
+        updatedAt: now,
+        dayKey: dayKey,
+        monthKey: AppFormatters.monthKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
+        yearKey: AppFormatters.yearKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
+      ));
+    }
+    await DatabaseService.deleteCountryLoadsData(dayKey);
+  }
+
+  // ── PLAN phase: fetch INVs, dedicate each to a REG ────────────────────
+
+  Future<List<PlannedInvoice>> _loadPlan() async {
+    final raw = await DatabaseService.getCountryPlanData(_dayKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return [
+        for (final item in (m['invoices'] as List? ?? const []))
+          if (item is Map<String, dynamic>)
+            PlannedInvoice(
+              invoice: CountryInvoice.fromJson(
+                Map<String, dynamic>.from(item['invoice'] ?? const {}),
+              ),
+              assignedReg: item['assignedReg']?.toString(),
+            ),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _savePlan() async {
+    if (_fetched.isEmpty) {
+      await DatabaseService.deleteCountryPlanData(_dayKey);
+      return;
+    }
+    await DatabaseService.saveCountryPlanData(
+      _dayKey,
+      jsonEncode({
+        'invoices': [
+          for (final p in _fetched)
+            {'invoice': p.invoice.toJson(), 'assignedReg': p.assignedReg},
+        ],
+      }),
+    );
+  }
+
+  /// All INV numbers already on this day's trucks (exact match).
+  Set<String> _onTruckInvs() {
+    final set = <String>{};
+    for (final e in _trucks) {
+      for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[]) {
+        final raw = t.countrySheetJson;
+        if (raw == null || raw.isEmpty) continue;
+        try {
+          final m = jsonDecode(raw) as Map<String, dynamic>;
+          for (final r in (m['rows'] as List? ?? const [])) {
+            if (r is! Map<String, dynamic>) continue;
+            for (final inv in (r['invoices'] as List? ?? const [])) {
+              if (inv is Map<String, dynamic> &&
+                  inv['documentNo'] is String) {
+                set.add(inv['documentNo'] as String);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    return set;
+  }
 
   void _addInvs(String raw) {
+    final onTruck = _onTruckInvs();
     final found = <String>[];
     for (final line in raw.split(RegExp(r'[\n,;]+'))) {
       final t = line.trim().toUpperCase();
       if (t.isEmpty) continue;
       final norm = t.startsWith('INV') ? t : 'INV$t';
       if (_pendingInvs.contains(norm)) continue;
-      final already = _rows.any(
-        (r) => r.invoices.any((i) => i.documentNo == norm),
-      );
-      if (already || _fetching.contains(norm)) continue;
+      if (_fetching.contains(norm)) continue;
+      if (_fetched.any((p) => p.invoice.documentNo == norm)) continue;
+      if (onTruck.contains(norm)) continue;
       found.add(norm);
     }
     if (found.isEmpty) return;
@@ -171,17 +255,19 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
               return;
             }
             setState(() {
-              _mergeInvoice(
-                CountryInvoice(
-                  documentNo: block.documentNo,
-                  customerName: block.customerName,
-                  total: block.total,
-                  slips: block.slips,
+              _fetched.add(
+                PlannedInvoice(
+                  invoice: CountryInvoice(
+                    documentNo: block.documentNo,
+                    customerName: block.customerName,
+                    total: block.total,
+                    slips: block.slips,
+                  ),
                 ),
               );
               _pendingInvs.remove(inv);
             });
-            unawaited(_persist());
+            await _savePlan();
           } catch (e) {
             if (!mounted) return;
             setState(() => _fetchErrors[inv] = e.toString());
@@ -193,9 +279,126 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
     if (mounted) setState(() {});
   }
 
-  /// Add one fetched invoice to the right customer row (or create it).
-  void _mergeInvoice(CountryInvoice inv) {
-    for (final row in _rows) {
+  void _removePending(String inv) {
+    setState(() {
+      _pendingInvs.remove(inv);
+      _fetchErrors.remove(inv);
+    });
+  }
+
+  Future<void> _removeFetched(PlannedInvoice planned) async {
+    setState(() => _fetched.remove(planned));
+    await _savePlan();
+    AppHaptics.medium();
+  }
+
+  /// Dedicate one fetched INV to a REG (creating the truck entry if this
+  /// is the REG's first load).
+  Future<void> _assign(PlannedInvoice planned, String regRaw) async {
+    final reg = regRaw.trim().toUpperCase();
+    if (reg.isEmpty) return;
+    final repo = context.read<EntryRepository>();
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    Entry? entry;
+    for (final e in _trucks) {
+      final trips = e.loadingSheetTrips ?? const <LoadingSheetTrip>[];
+      for (final t in trips) {
+        if (!t.isManual && t.reg == reg) {
+          entry = e;
+          break;
+        }
+      }
+      if (entry != null) break;
+    }
+
+    CountryTruckSheet sheet;
+    LoadingSheetTrip base;
+    if (entry == null) {
+      sheet = CountryTruckSheet(reg: reg);
+      base = LoadingSheetTrip(
+        id: IdGenerator.generate(),
+        reg: reg,
+        driverName: '',
+        tripId: 'COUNTRY',
+        quantityLoaded: 0,
+        startTime: now,
+        createdAt: now,
+      );
+    } else {
+      final trips = [...?entry.loadingSheetTrips];
+      final idx = trips.indexWhere((t) => !t.isManual);
+      base = idx >= 0
+          ? trips[idx]
+          : LoadingSheetTrip(
+              id: IdGenerator.generate(),
+              reg: reg,
+              driverName: '',
+              tripId: 'COUNTRY',
+              quantityLoaded: 0,
+              startTime: now,
+              createdAt: now,
+            );
+      final raw = base.countrySheetJson;
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          sheet = CountryTruckSheet.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+        } catch (_) {
+          sheet = CountryTruckSheet(reg: reg);
+        }
+      } else {
+        sheet = CountryTruckSheet(reg: reg);
+      }
+    }
+
+    // Merge the INV into the right customer row.
+    _mergeInvoice(sheet, planned.invoice);
+
+    final updated = base.copyWith(
+      entryId: entry?.id,
+      reg: reg,
+      driverName: sheet.driver,
+      tripId: 'COUNTRY',
+      quantityLoaded: sheet.loadedTyres,
+      targetQuantity: sheet.totalTyres > 0 ? sheet.totalTyres : null,
+      countrySheetJson: jsonEncode(sheet.toJson()),
+    );
+    final id = entry?.id ?? IdGenerator.generate();
+    final saved = entry == null
+        ? Entry(
+            id: id,
+            title: 'COUNTRY · $reg',
+            tags: const ['country'],
+            notes: const [],
+            attachments: const [],
+            loadingSheetTrips: [updated],
+            expectedTotal: sheet.totalTyres > 0 ? sheet.totalTyres : null,
+            createdAt: now,
+            updatedAt: now,
+            dayKey: _dayKey,
+            monthKey: AppFormatters.monthKey(DateTime.tryParse(_dayKey) ?? DateTime.now()),
+            yearKey: AppFormatters.yearKey(DateTime.tryParse(_dayKey) ?? DateTime.now()),
+          )
+        : entry.copyWith(
+            title: 'COUNTRY · $reg',
+            loadingSheetTrips: [
+              for (final t in [...?entry.loadingSheetTrips])
+                t.id == base.id ? updated : t,
+            ],
+            expectedTotal: sheet.totalTyres > 0 ? sheet.totalTyres : null,
+          );
+    await repo.saveEntry(saved);
+
+    setState(() => _fetched.remove(planned));
+    await _savePlan();
+    await _load();
+    AppHaptics.success();
+  }
+
+  void _mergeInvoice(CountryTruckSheet sheet, CountryInvoice inv) {
+    for (final row in sheet.rows) {
       if (row.customerName == (inv.customerName ?? '').trim()) {
         if (!row.invoices.any((i) => i.documentNo == inv.documentNo)) {
           row.invoices.add(inv);
@@ -205,73 +408,24 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
     }
     final row = CountryLoadRow(customerName: (inv.customerName ?? '').trim());
     row.invoices.add(inv);
-    _rows.add(row);
-    _rows.sort((a, b) => a.customerName.compareTo(b.customerName));
+    sheet.rows.add(row);
   }
 
-  void _removePending(String inv) {
-    setState(() {
-      _pendingInvs.remove(inv);
-      _fetchErrors.remove(inv);
-    });
-  }
-
-  Future<void> _removeInvoice(String inv) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _newTruck() async {
+    final controller = TextEditingController();
+    final reg = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('REMOVE INVOICE?'),
-        content: Text(
-          '$inv\n\nIts tyres leave this sheet. The backend is untouched — '
-          'only this day\'s sheet changes.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('KEEP'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'REMOVE',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                color: AppColors.errorStrong(context),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() {
-      for (final row in List.of(_rows)) {
-        row.invoices.removeWhere((i) => i.documentNo == inv);
-        if (row.invoices.isEmpty) _rows.remove(row);
-      }
-      _fetchErrors.remove(inv);
-    });
-    AppHaptics.medium();
-    unawaited(_persist());
-  }
-
-  // ── Row edits (number / REG / driver) ──────────────────────────────────
-
-  Future<void> _editMarkNumber(CountryLoadRow row) async {
-    final controller = TextEditingController(text: row.markNumber ?? '');
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Mark number — ${row.customerName}'),
+        title: const Text('NEW COUNTRY TRUCK'),
         content: TextField(
           controller: controller,
           autofocus: true,
-          keyboardType: TextInputType.number,
+          textCapitalization: TextCapitalization.characters,
           decoration: const InputDecoration(
-            labelText: 'CHALK NUMBER (per day, not permanent)',
+            labelText: 'REG NUMBER (REG == TRUCK)',
             isDense: true,
           ),
-          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+          onSubmitted: (v) => Navigator.pop(context, v.trim().toUpperCase()),
         ),
         actions: [
           TextButton(
@@ -279,465 +433,170 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
             child: const Text('CANCEL'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('SAVE'),
+            onPressed: () => Navigator.pop(context, controller.text.trim().toUpperCase()),
+            child: const Text('CREATE'),
           ),
         ],
       ),
     );
     controller.dispose();
-    if (result == null || !mounted) return;
-    setState(() => row.markNumber = result.isEmpty ? null : result);
-    AppHaptics.light();
-    unawaited(_persist());
-  }
-
-  void _setReg(CountryLoadRow row, String v) {
-    row.reg = v.trim().toUpperCase();
-    unawaited(_persist());
-  }
-
-  void _setDriver(CountryLoadRow row, String v) {
-    row.driver = v.trim();
-    unawaited(_persist());
-  }
-
-  // ── Scanning: the sheet IS the scanner ─────────────────────────────────
-
-  Future<void> _armScan({bool announceFailure = true}) async {
-    final settings = SettingsRepository();
-    await settings.loadSettings();
-    if (!settings.nfcEnabled) {
-      if (announceFailure) {
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner('NFC scanning is turned off in Settings', false);
-      }
-      return;
-    }
-    try {
-      await _nfc.start();
-      if (mounted) setState(() => _scanArmed = true);
-    } catch (_) {
-      if (mounted && announceFailure) {
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner('NFC not available on this device', false);
-      }
-    }
-  }
-
-  String get _operatorBanner => switch (_operatorFailure) {
-    'missing' => 'Set the despatcher name in Settings',
-    'network' => 'Connection failed — operator lookup',
-    _ => 'Operator $_operatorName not found',
-  };
-
-  Future<int?> _resolveOperator() async {
-    if (_operatorId != null) return _operatorId;
-    final settings = SettingsRepository();
-    await settings.loadSettings();
-    final name = settings.despatcherName.trim();
-    if (name.isEmpty) {
-      _operatorFailure = 'missing';
-      return null;
-    }
-    _operatorName = name;
-    try {
-      final id = await IbtScanApi.resolveOperatorId(operatorName: name);
-      if (id != null) {
-        _operatorId = id;
-        _operatorFailure = null;
-        return id;
-      }
-      _operatorFailure = 'notFound';
-      return null;
-    } on Exception {
-      _operatorFailure = 'network';
-      return null;
-    }
-  }
-
-  Future<void> _handleScan(String uid) async {
-    if (!RegExp(r'^[0-9A-Fa-f]{14}$').hasMatch(uid)) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Personnel badge — scan a tyre tag', false);
-      return;
-    }
-    if (_scanBusy) {
-      _pendingUid = uid;
-      return;
-    }
+    if (reg == null || reg.isEmpty || !mounted) return;
+    final repo = context.read<EntryRepository>();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final trip = LoadingSheetTrip(
+      id: IdGenerator.generate(),
+      reg: reg,
+      driverName: '',
+      tripId: 'COUNTRY',
+      quantityLoaded: 0,
+      startTime: now,
+      createdAt: now,
+      countrySheetJson: jsonEncode(CountryTruckSheet(reg: reg).toJson()),
+    );
+    final entry = Entry(
+      id: IdGenerator.generate(),
+      title: 'COUNTRY · $reg',
+      tags: const ['country'],
+      notes: const [],
+      attachments: const [],
+      loadingSheetTrips: [trip],
+      createdAt: now,
+      updatedAt: now,
+      dayKey: _dayKey,
+      monthKey: AppFormatters.monthKey(DateTime.tryParse(_dayKey) ?? DateTime.now()),
+      yearKey: AppFormatters.yearKey(DateTime.tryParse(_dayKey) ?? DateTime.now()),
+    );
+    await repo.saveEntry(entry);
     if (!mounted) return;
-    setState(() {
-      _scanBusy = true;
-      _banner = null;
-    });
-    try {
-      await _processUid(uid);
-    } catch (e) {
-      debugPrint('Country scan pipeline error: $e');
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Scan failed — try again', false);
-    } finally {
-      if (mounted) setState(() => _scanBusy = false);
-      final next = _pendingUid;
-      _pendingUid = null;
-      if (next != null && mounted) {
-        unawaited(_handleScan(next));
-      }
-    }
-  }
-
-  Future<void> _processUid(String uid) async {
-    final slip = CountryLoadAggregator.slipForUid(_rows, uid);
-    if (slip == null) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Not on this sheet', false);
-      return;
-    }
-    final row = CountryLoadAggregator.rowForUid(_rows, uid)!;
-    final inv = CountryLoadAggregator.invoiceForUid(_rows, uid)!;
-
-    // Already loaded → offload path (same rule as the truck screen).
-    if (slip.isLoaded) {
-      await _promptUnload(slip, row, inv);
-      return;
-    }
-    // Loaded on ANOTHER truck per the backend → never silently load.
-    final foreign = (slip.previousReg ?? '').trim().toUpperCase();
-    if (foreign.isNotEmpty && foreign != row.reg) {
-      ScanSounds.error();
-      AppHaptics.error();
-      await _promptUnload(slip, row, inv);
-      return;
-    }
-
-    if (row.reg.isEmpty) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Set the REG for ${row.customerName} first', false);
-      return;
-    }
-
-    final operatorId = await _resolveOperator();
-    if (operatorId == null) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner(_operatorBanner, false);
-      return;
-    }
-
-    final ScanCommitResult result;
-    try {
-      result = await IbtScanApi.commitScan(
-        uid: uid,
-        registration: row.reg,
-        personnelId: operatorId,
-        documentNo: inv.documentNo,
-        screen: 'country_loads',
-      );
-    } on ScanCommitException {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Connection failed — try again', false);
-      return;
-    }
-
-    switch (result) {
-      case ScanCommitSuccess():
-        _markLoaded(slip, row);
-        ScanSounds.success();
-        AppHaptics.success();
-        _showBanner(
-          'LOADED — ${slip.slipNumber ?? uid} · ${row.customerName}',
-          true,
-        );
-        unawaited(_persist());
-      case ScanCommitDuplicate(:final previousReg):
-        // RECONCILIATION (flaky-AP self-healing): the backend already
-        // has this tyre — an earlier commit landed but its response was
-        // lost. Mark it loaded locally; open the offload window only
-        // when it is another truck's.
-        final dupReg = (previousReg ?? '').trim().toUpperCase();
-        if (dupReg.isNotEmpty && dupReg != row.reg) {
-          ScanSounds.error();
-          AppHaptics.error();
-          await _promptUnload(slip, row, inv);
-        } else {
-          _markLoaded(slip, row);
-          ScanSounds.success();
-          AppHaptics.success();
-          _showBanner(
-            'Already loaded — reconciled ${slip.slipNumber ?? uid}',
-            true,
-          );
-          unawaited(_persist());
-        }
-      case ScanCommitRejected():
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner('Scan rejected by system', false);
-    }
-  }
-
-  void _markLoaded(SlipTyre slip, CountryLoadRow row) {
-    for (final inv in row.invoices) {
-      final i = inv.slips.indexWhere((s) => s.uid == slip.uid);
-      if (i >= 0) {
-        inv.slips[i] = inv.slips[i].copyWith(loaded: 1, previousReg: row.reg);
-        if (row.isComplete) {
-          _complete.add(row.customerName);
-          _announceComplete(row);
-        }
-        return;
-      }
-    }
-  }
-
-  void _markUnloaded(SlipTyre slip) {
-    for (final row in _rows) {
-      for (final inv in row.invoices) {
-        final i = inv.slips.indexWhere((s) => s.uid == slip.uid);
-        if (i >= 0) {
-          inv.slips[i] = inv.slips[i].copyWith(loaded: 0, previousReg: '');
-          _complete.remove(row.customerName);
-          return;
-        }
-      }
-    }
-  }
-
-  void _announceComplete(CountryLoadRow row) {
-    ScanSounds.success();
-    AppHaptics.success();
-    _showBanner('${row.customerName} FULLY LOADED', true);
-  }
-
-  Future<void> _promptUnload(
-    SlipTyre slip,
-    CountryLoadRow row,
-    CountryInvoice inv,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('OFFLOAD?'),
-        content: Text(
-          '${slip.slipNumber ?? slip.uid} is already loaded'
-          '${(slip.previousReg ?? '').trim().isNotEmpty ? ' on ${slip.previousReg}' : ''}.\n\n'
-          'Offload it (loaded: 0) or keep scanning?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('CONTINUE SCANNING'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'OFFLOAD',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                color: AppColors.warningStrong(context),
-              ),
-            ),
-          ),
-        ],
-      ),
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CountryTruckScreen(entryId: entry.id)),
     );
-    if (confirmed != true || !mounted) return;
-
-    final operatorId = await _resolveOperator();
-    if (operatorId == null) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner(_operatorBanner, false);
-      return;
-    }
-    try {
-      final result = await IbtScanApi.commitScan(
-        uid: slip.uid!,
-        registration: row.reg.isEmpty ? _regFromSlip(slip) : row.reg,
-        personnelId: operatorId,
-        documentNo: inv.documentNo,
-        loaded: 0,
-        screen: 'country_loads',
-      );
-      if (result is! ScanCommitSuccess) {
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner('Offload failed — try again', false);
-        return;
-      }
-    } on ScanCommitException {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Offload failed — connection', false);
-      return;
-    }
-    setState(() => _markUnloaded(slip));
-    ScanSounds.success();
-    AppHaptics.success();
-    _showBanner('OFFLOADED — ${slip.slipNumber ?? slip.uid}', true);
-    unawaited(_persist());
+    _load();
   }
 
-  String _regFromSlip(SlipTyre slip) => slip.previousReg ?? '';
-
-  // ── Manual slip entry (no tag) ─────────────────────────────────────────
-
-  Future<void> _submitManual() async {
-    final raw = _manualController.text.trim();
-    if (raw.isEmpty) return;
-    final slipNo = int.tryParse(raw);
-    SlipTyre? slip;
-    for (final row in _rows) {
-      for (final inv in row.invoices) {
-        for (final s in inv.slips) {
-          if (s.slipNumber == slipNo) {
-            slip = s;
-            break;
-          }
-        }
-      }
-    }
-    if (slip == null || slip.uid == null) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('Slip not on this sheet', false);
-      return;
-    }
-    _manualController.clear();
-    await _processUid(slip.uid!);
+  void _open(Entry entry) {
+    AppHaptics.light();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CountryTruckScreen(entryId: entry.id)),
+    ).then((_) => _load());
   }
 
-  // ── Banner ─────────────────────────────────────────────────────────────
-
-  void _showBanner(String message, bool ok) {
-    _bannerTimer?.cancel();
-    setState(() {
-      _banner = message;
-      _bannerOk = ok;
-    });
-    _bannerTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _banner = null);
-    });
-  }
-
-  // ── Print ──────────────────────────────────────────────────────────────
-
-  Future<void> _openPrintDialog() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.dynamicSurfaceRaised(context),
-      builder: (context) => _PrintSheet(
-        sheet: _sheet,
-        onPrint: (options) async {
-          Navigator.pop(context);
-          await PdfExportService.printCountryLoadsPdf(options);
-        },
-      ),
-    );
-  }
-
-  // ── UI ─────────────────────────────────────────────────────────────────
-
-  (int, int) get _totals {
-    var loaded = 0, total = 0;
-    for (final row in _rows) {
-      loaded += row.loadedTyres;
-      total += row.totalTyres;
-    }
-    return (loaded, total);
-  }
+  // ── UI ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final (loaded, total) = _totals;
+    context.watch<EntryRepository>();
+    final day = DateTime.tryParse(_dayKey) ?? DateTime.now();
+    var loaded = 0, total = 0;
+    for (final e in _trucks) {
+      for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[]) {
+        if (t.isManual) continue;
+        loaded += t.quantityLoaded;
+        total += (t.targetQuantity ?? 0);
+      }
+    }
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('COUNTRY LOADS'),
-        actions: [
-          TextButton.icon(
-            onPressed: _rows.isEmpty ? null : _openPrintDialog,
-            icon: const Icon(Icons.print_rounded, size: 18),
-            label: const Text('PRINT'),
-          ),
-        ],
+      appBar: AppBar(title: const Text('COUNTRY LOADS')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _newTruck,
+        tooltip: 'New country truck',
+        child: const Icon(Icons.add_rounded),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
               children: [
-                _ScanStatusBar(armed: _scanArmed, loaded: loaded, total: total),
-                if (_banner != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    color: _bannerOk
-                        ? AppColors.successStrong(context).withValues(alpha: 0.12)
-                        : AppColors.errorStrong(context).withValues(alpha: 0.12),
-                    child: Text(
-                      _banner!,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: _bannerOk
-                            ? AppColors.successStrong(context)
-                            : AppColors.errorStrong(context),
-                      ),
-                    ),
-                  ),
+                IconButton(
+                  onPressed: () => _shiftDay(-1),
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Previous day',
+                ),
                 Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 100),
+                  child: Column(
                     children: [
-                      _buildInvCard(context),
-                      const SizedBox(height: 8),
-                      _buildManualCard(context),
-                      const SizedBox(height: 10),
                       Text(
-                        'CUSTOMERS',
-                        style: TextStyle(
-                          fontSize: 11,
+                        AppFormatters.formatDayLabel(
+                          day.millisecondsSinceEpoch,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      Text(
+                        _isToday
+                            ? 'TODAY'
+                            : AppFormatters.formatShortDay(day),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
                           color: AppColors.dynamicTextMuted(context),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      if (_rows.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            'Add INV numbers above and tap FETCH.\n'
-                            'Tyres group by customer — 1 to many.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.dynamicTextMuted(context),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final row in _rows) _buildRow(context, row),
                     ],
                   ),
                 ),
+                IconButton(
+                  onPressed: _isToday ? null : () => _shiftDay(1),
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Next day',
+                ),
               ],
             ),
+          ),
+          if (_loading)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 100),
+                children: [
+                  _StatsStrip(trucks: _trucks.length, loaded: loaded, total: total),
+                  const SizedBox(height: 8),
+                  _buildPlanCard(context),
+                  const SizedBox(height: 12),
+                  Text(
+                    'TRUCKS · ${_trucks.length}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.2,
+                      color: AppColors.dynamicTextMuted(context),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  if (_trucks.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        'No country trucks yet.\n'
+                        'Preload INVs above and dedicate each to a REG, '
+                        'or tap + for a truck.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.dynamicTextMuted(context),
+                        ),
+                      ),
+                    )
+                  else
+                    for (final entry in _trucks) _TruckCard(entry: entry, onTap: () => _open(entry)),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _buildInvCard(BuildContext context) {
+  Widget _buildPlanCard(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -749,7 +608,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'INV NUMBERS',
+            'PRELOAD INVS',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w900,
@@ -809,8 +668,8 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
               runSpacing: 6,
               children: [
                 for (final inv in [..._pendingInvs, ..._fetchErrors.keys])
-                  _InvChip(
-                    inv: inv,
+                  _PlanChip(
+                    label: inv,
                     busy: _fetching.contains(inv),
                     failed: _fetchErrors[inv] != null,
                     onRemove: _fetching.contains(inv)
@@ -820,295 +679,28 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
               ],
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildManualCard(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.dynamicBorder(context)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _manualController,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                fontFamily: 'monospace',
+          if (_fetched.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'DEDICATE TO REG',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.1,
+                color: AppColors.dynamicTextMuted(context),
               ),
-              decoration: InputDecoration(
-                hintText: 'TYPE SLIP NUMBER — NO TAG?',
-                hintStyle: TextStyle(
-                  fontSize: 10.5,
-                  color: AppColors.dynamicTextMuted(context),
-                ),
-                isDense: true,
-                border: InputBorder.none,
-              ),
-              onSubmitted: (_) => _submitManual(),
             ),
-          ),
-          TextButton(
-            onPressed: _scanBusy ? null : _submitManual,
-            child: const Text('SCAN'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRow(BuildContext context, CountryLoadRow row) {
-    final complete = row.isComplete;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: complete
-              ? AppColors.successStrong(context)
-              : AppColors.dynamicBorder(context),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-            onTap: () {
-              AppHaptics.light();
-              setState(() {
-                _open.contains(row.customerName)
-                    ? _open.remove(row.customerName)
-                    : _open.add(row.customerName);
-              });
-            },
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              child: Row(
-                children: [
-                  GestureDetector(
-                    onTap: () => _editMarkNumber(row),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: complete
-                            ? AppColors.successStrong(
-                                context,
-                              ).withValues(alpha: 0.16)
-                            : AppColors.infoStrong(
-                                context,
-                              ).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: complete
-                              ? AppColors.successStrong(context)
-                              : AppColors.infoStrong(
-                                  context,
-                                ).withValues(alpha: 0.5),
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          row.markNumber ?? '–',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            color: complete
-                                ? AppColors.successStrong(context)
-                                : AppColors.infoStrong(context),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          row.customerName,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w900,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          row.invoices.map((i) => i.documentNo).join(' · '),
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontFamily: 'monospace',
-                            color: AppColors.dynamicTextMuted(context),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${row.loadedTyres}/${row.totalTyres}',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      fontFamily: 'monospace',
-                      color: complete
-                          ? AppColors.successStrong(context)
-                          : AppColors.dynamicTextPrimary(context),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _open.contains(row.customerName)
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: AppColors.dynamicTextMuted(context),
-                  ),
+            const SizedBox(height: 6),
+            for (final planned in _fetched)
+              _AssignRow(
+                planned: planned,
+                regs: [
+                  for (final e in _trucks)
+                    for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[])
+                      if (!t.isManual && t.reg.isNotEmpty) t.reg,
                 ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 108,
-                  child: TextField(
-                    onChanged: (v) => _setReg(row, v),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      fontFamily: 'monospace',
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'REG',
-                      labelStyle: TextStyle(fontSize: 9.5),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    onChanged: (v) => _setDriver(row, v),
-                    style: const TextStyle(fontSize: 12),
-                    decoration: const InputDecoration(
-                      labelText: 'DRIVER',
-                      labelStyle: TextStyle(fontSize: 9.5),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_open.contains(row.customerName)) _buildTyres(context, row),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTyres(BuildContext context, CountryLoadRow row) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      decoration: BoxDecoration(
-        color: AppColors.dynamicSurfaceSunk(context),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          for (final inv in row.invoices) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 6, 2),
-              child: Row(
-                children: [
-                  Text(
-                    inv.documentNo,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      fontFamily: 'monospace',
-                      letterSpacing: 0.8,
-                      color: AppColors.dynamicTextMuted(context),
-                    ),
-                  ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => _removeInvoice(inv.documentNo),
-                    child: Icon(
-                      Icons.delete_outline_rounded,
-                      size: 15,
-                      color: AppColors.errorStrong(
-                        context,
-                      ).withValues(alpha: 0.8),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            for (final t in inv.slips)
-              InkWell(
-                onTap: t.isLoaded
-                    ? () => _promptUnload(t, row, inv)
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        t.isLoaded
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 16,
-                        color: t.isLoaded
-                            ? AppColors.successStrong(context)
-                            : AppColors.dynamicTextMuted(context),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${t.slipNumber ?? '—'} · ${t.displayLabel}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontFamily: 'monospace',
-                            color: t.isLoaded
-                                ? AppColors.dynamicTextMuted(context)
-                                : AppColors.dynamicTextPrimary(context),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                onAssign: (reg) => _assign(planned, reg),
+                onRemove: () => _removeFetched(planned),
               ),
           ],
         ],
@@ -1117,48 +709,51 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
   }
 }
 
-class _ScanStatusBar extends StatelessWidget {
-  const _ScanStatusBar({
-    required this.armed,
+class _StatsStrip extends StatelessWidget {
+  const _StatsStrip({
+    required this.trucks,
     required this.loaded,
     required this.total,
   });
 
-  final bool armed;
+  final int trucks;
   final int loaded;
   final int total;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: AppColors.dynamicSurfaceSunk(context),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.infoStrong(context).withValues(alpha: 0.16),
+            AppColors.infoStrong(context).withValues(alpha: 0.05),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.infoStrong(context).withValues(alpha: 0.35),
+        ),
+      ),
       child: Row(
         children: [
-          Icon(
-            armed ? Icons.nfc_rounded : Icons.nfc_rounded,
-            size: 16,
-            color: armed
-                ? AppColors.successStrong(context)
-                : AppColors.dynamicTextMuted(context),
-          ),
-          const SizedBox(width: 6),
+          Icon(Icons.local_shipping_rounded,
+              size: 22, color: AppColors.infoStrong(context)),
+          const SizedBox(width: 10),
           Text(
-            armed ? 'SCAN READY' : 'NFC OFF',
-            style: TextStyle(
-              fontSize: 10.5,
+            '$trucks TRUCKS',
+            style: const TextStyle(
+              fontSize: 15,
               fontWeight: FontWeight.w900,
-              letterSpacing: 1,
-              color: armed
-                  ? AppColors.successStrong(context)
-                  : AppColors.dynamicTextMuted(context),
+              letterSpacing: 0.8,
             ),
           ),
           const Spacer(),
           Text(
-            total > 0 ? '$loaded/$total LOADED' : 'NO SHEET YET',
+            total > 0 ? '$loaded/$total LOADED' : '$loaded LOADED',
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 14,
               fontWeight: FontWeight.w900,
               fontFamily: 'monospace',
               color: total > 0 && loaded >= total
@@ -1172,15 +767,15 @@ class _ScanStatusBar extends StatelessWidget {
   }
 }
 
-class _InvChip extends StatelessWidget {
-  const _InvChip({
-    required this.inv,
+class _PlanChip extends StatelessWidget {
+  const _PlanChip({
+    required this.label,
     required this.busy,
     required this.failed,
     this.onRemove,
   });
 
-  final String inv;
+  final String label;
   final bool busy;
   final bool failed;
   final VoidCallback? onRemove;
@@ -1208,15 +803,13 @@ class _InvChip extends StatelessWidget {
             )
           else
             Icon(
-              failed
-                  ? Icons.error_outline_rounded
-                  : Icons.pending_rounded,
+              failed ? Icons.error_outline_rounded : Icons.pending_rounded,
               size: 12,
               color: color,
             ),
           const SizedBox(width: 5),
           Text(
-            inv,
+            label,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
@@ -1241,232 +834,236 @@ class _InvChip extends StatelessWidget {
   }
 }
 
-class _PrintSheet extends StatefulWidget {
-  const _PrintSheet({required this.sheet, required this.onPrint});
+class _AssignRow extends StatefulWidget {
+  const _AssignRow({
+    required this.planned,
+    required this.regs,
+    required this.onAssign,
+    required this.onRemove,
+  });
 
-  final CountryLoadSheet sheet;
-  final void Function(CountryLoadPrintOptions options) onPrint;
+  final PlannedInvoice planned;
+  final List<String> regs;
+  final void Function(String reg) onAssign;
+  final VoidCallback onRemove;
 
   @override
-  State<_PrintSheet> createState() => _PrintSheetState();
+  State<_AssignRow> createState() => _AssignRowState();
 }
 
-class _PrintSheetState extends State<_PrintSheet> {
-  late final Set<CountryLoadColumn> _columns = {
-    CountryLoadColumn.number,
-    CountryLoadColumn.customer,
-    CountryLoadColumn.total,
-    CountryLoadColumn.loaded,
-    CountryLoadColumn.reg,
-    CountryLoadColumn.driver,
-  };
-  late final Set<String> _rows = {
-    for (final r in widget.sheet.rows) r.customerName,
-  };
-  late final TextEditingController _despatched =
-      TextEditingController(text: widget.sheet.despatchedBy);
-  late final TextEditingController _received =
-      TextEditingController(text: widget.sheet.receivedBy);
+class _AssignRowState extends State<_AssignRow> {
+  final TextEditingController _regController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _regController.text = widget.planned.assignedReg ?? '';
+  }
 
   @override
   void dispose() {
-    _despatched.dispose();
-    _received.dispose();
+    _regController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        14,
-        14,
-        14,
-        MediaQuery.of(context).viewInsets.bottom + 14,
+    final inv = widget.planned.invoice;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceSunk(context),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'PRINT SHEET',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w900,
-                color: AppColors.dynamicTextPrimary(context),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Landscape PDF. Pick the columns and the customer rows '
-              '(e.g. only what is on the truck).',
-              style: TextStyle(
-                fontSize: 11,
-                color: AppColors.dynamicTextMuted(context),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _despatched,
-                    style: const TextStyle(fontSize: 12),
-                    decoration: const InputDecoration(
-                      labelText: 'DESPATCHED BY',
-                      labelStyle: TextStyle(fontSize: 9.5),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _received,
-                    style: const TextStyle(fontSize: 12),
-                    decoration: const InputDecoration(
-                      labelText: 'RECEIVED BY',
-                      labelStyle: TextStyle(fontSize: 9.5),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'COLUMNS',
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.1,
-                color: AppColors.dynamicTextMuted(context),
-              ),
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 2,
-              children: [
-                for (final col in CountryLoadColumn.values)
-                  _toggleChip(
-                    col.label,
-                    _columns.contains(col),
-                    () => setState(() {
-                      _columns.contains(col)
-                          ? _columns.remove(col)
-                          : _columns.add(col);
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'CUSTOMER ROWS',
+                  inv.documentNo,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+                Text(
+                  '${inv.customerName ?? '—'} · ${inv.totalTyres} tyres',
                   style: TextStyle(
                     fontSize: 10.5,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.1,
                     color: AppColors.dynamicTextMuted(context),
                   ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: () => setState(() {
-                    _rows.isEmpty
-                        ? _rows.addAll([
-                            for (final r in widget.sheet.rows) r.customerName,
-                          ])
-                        : _rows.clear();
-                  }),
-                  child: Text(
-                    _rows.length == widget.sheet.rows.length
-                        ? 'NONE'
-                        : 'ALL',
-                    style: const TextStyle(fontSize: 11),
-                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 2,
-              children: [
-                for (final row in widget.sheet.rows)
-                  _toggleChip(
-                    '${row.markNumber ?? '–'} ${row.customerName}',
-                    _rows.contains(row.customerName),
-                    () => setState(() {
-                      _rows.contains(row.customerName)
-                          ? _rows.remove(row.customerName)
-                          : _rows.add(row.customerName);
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _rows.isEmpty
-                    ? null
-                    : () {
-                        final orderedColumns = [
-                          for (final col in CountryLoadColumn.values)
-                            if (_columns.contains(col)) col,
-                        ];
-                        widget.onPrint(
-                          CountryLoadPrintOptions(
-                            dayKey: widget.sheet.dayKey,
-                            despatchedBy: _despatched.text.trim(),
-                            receivedBy: _received.text.trim(),
-                            columns: orderedColumns,
-                            customerNames: Set<String>.from(_rows),
-                            rows: widget.sheet.rows,
-                          ),
-                        );
-                      },
-                icon: const Icon(Icons.print_rounded, size: 17),
-                label: const Text('PRINT'),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 96,
+            child: TextField(
+              controller: _regController,
+              textCapitalization: TextCapitalization.characters,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                fontFamily: 'monospace',
               ),
+              decoration: InputDecoration(
+                hintText: 'REG',
+                hintStyle: TextStyle(
+                  fontSize: 10.5,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+                isDense: true,
+                border: const OutlineInputBorder(),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+              ),
+              onSubmitted: (v) => widget.onAssign(v),
             ),
-          ],
+          ),
+          IconButton(
+            onPressed: () => widget.onAssign(_regController.text),
+            icon: Icon(
+              Icons.check_circle_rounded,
+              color: AppColors.successStrong(context),
+            ),
+            tooltip: 'Assign to REG',
+            visualDensity: VisualDensity.compact,
+          ),
+          IconButton(
+            onPressed: widget.onRemove,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: AppColors.dynamicTextMuted(context),
+            ),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Discard',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TruckCard extends StatelessWidget {
+  const _TruckCard({required this.entry, required this.onTap});
+
+  final Entry entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    LoadingSheetTrip? trip;
+    for (final t in entry.loadingSheetTrips ?? const <LoadingSheetTrip>[]) {
+      if (!t.isManual) {
+        trip = t;
+        break;
+      }
+    }
+    final reg = trip?.reg ?? '';
+    final loaded = trip?.quantityLoaded ?? 0;
+    final total = trip?.targetQuantity ?? entry.expectedTotal ?? 0;
+    final complete = total > 0 && loaded >= total;
+    final customers = trip?.countrySheetJson != null
+        ? _countRows(trip!.countrySheetJson!)
+        : 0;
+    return Material(
+      color: AppColors.dynamicSurfaceRaised(context),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(13),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: complete
+                      ? AppColors.successStrong(context).withValues(alpha: 0.16)
+                      : AppColors.infoStrong(context).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Center(
+                  child: Text(
+                    reg.isEmpty ? '–' : reg,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      fontFamily: 'monospace',
+                      color: complete
+                          ? AppColors.successStrong(context)
+                          : AppColors.infoStrong(context),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 14.5,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '$customers customers'
+                      '${trip?.driverName.isNotEmpty == true ? ' · ${trip!.driverName}' : ''}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.dynamicTextMuted(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                total > 0 ? '$loaded/$total' : '$loaded',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                  color: complete
+                      ? AppColors.successStrong(context)
+                      : AppColors.dynamicTextPrimary(context),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.dynamicTextMuted(context),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _toggleChip(String label, bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: on
-              ? AppColors.infoStrong(context).withValues(alpha: 0.14)
-              : AppColors.dynamicSurfaceSunk(context),
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(
-            color: on
-                ? AppColors.infoStrong(context)
-                : AppColors.dynamicBorder(context),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            color: on
-                ? AppColors.infoStrong(context)
-                : AppColors.dynamicTextMuted(context),
-          ),
-        ),
-      ),
-    );
+  int _countRows(String raw) {
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return (m['rows'] as List?)?.length ?? 0;
+    } catch (_) {
+      return 0;
+    }
   }
 }
