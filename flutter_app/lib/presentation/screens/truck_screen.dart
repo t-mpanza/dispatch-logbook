@@ -14,11 +14,14 @@ import '../../core/utils/formatters.dart';
 import '../../core/utils/id_generator.dart';
 import '../../data/repositories/entry_repository.dart';
 import '../../data/services/database_service.dart';
+import '../../data/services/diagnostics_service.dart';
+import '../../data/services/scan_log_service.dart';
 import '../../data/services/appsync_manifest_service.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/document_number.dart';
 import '../../dispatch/domain/ibt_scan_engine.dart';
+import '../../dispatch/domain/manifest_codec.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
@@ -118,7 +121,10 @@ class _TruckScreenState extends State<TruckScreen>
     }
     _entryId = widget.entryId;
     if (_entryId != null) {
-      unawaited(_loadPersisted());
+      // The restore future gates _persist: a persist firing before the
+      // restore lands would write an EMPTY manifest over the stored one
+      // (Sir Kiddow, 2026-12-08 — the "INV docs vanish" bug class).
+      _restoreFuture = _loadPersisted();
     }
     _scanSub = _nfc.scans.listen(_handleScan);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -152,6 +158,10 @@ class _TruckScreenState extends State<TruckScreen>
 
   // ── Persistence (the stocks screen's lifecycle) ────────────────────────
 
+  /// Set when [initState] starts the persisted-restore; [_persist] waits
+  /// on it so an early persist can never clobber stored documents.
+  Future<void>? _restoreFuture;
+
   Future<void> _loadPersisted() async {
     final id = _entryId;
     if (id == null) return;
@@ -168,23 +178,40 @@ class _TruckScreenState extends State<TruckScreen>
     }
     final manifest = trip?.manifestJson;
     if (manifest != null && manifest.isNotEmpty) {
-      try {
-        final list = jsonDecode(manifest) as List<dynamic>;
-        for (final item in list) {
-          final m = item as Map<String, dynamic>;
-          restored.add(StagedDoc(
-            stream: DocumentStream.values.firstWhere(
-              (st) => st.name == m['stream'],
-              orElse: () => DocumentStream.inv,
-            ),
-            documentNo: m['documentNo'] as String,
-            customer: m['customer'] as String?,
-            slips: (m['slips'] as List<dynamic>? ?? const [])
-                .map((e) => SlipTyre.fromJson(e as Map<String, dynamic>))
-                .toList(),
-          ));
-        }
-      } catch (_) {}
+      final skipped = <String>[];
+      final docs = ManifestCodec.decode(manifest, skipped: skipped);
+      for (final doc in docs) {
+        if (doc.documentNo.isEmpty) continue;
+        restored.add(StagedDoc(
+          stream: DocumentStream.values.firstWhere(
+            (st) => st.name == doc.stream,
+            orElse: () => DocumentStream.inv,
+          ),
+          documentNo: doc.documentNo,
+          customer: doc.customer,
+          slips: doc.slips,
+        ));
+      }
+      if (skipped.isNotEmpty) {
+        // PER-ITEM RESILIENCE (Sir Kiddow, 2026-12-08): one bad document
+        // must never silently erase the whole manifest. Report it so the
+        // failure surfaces instead of vanishing.
+        unawaited(
+          DiagnosticsService.record(
+            severity: 'error',
+            source: 'truck_restore',
+            message: 'Manifest items skipped: ${skipped.join(', ')}',
+            context: {'entryId': id},
+          ),
+        );
+        unawaited(
+          ScanLogService.log(
+            screen: 'truck_screen',
+            event: 'manifest_restore_partial',
+            detail: '${skipped.length} item(s) skipped',
+          ),
+        );
+      }
     }
     setState(() {
       _docs = restored;
@@ -211,6 +238,11 @@ class _TruckScreenState extends State<TruckScreen>
   /// Persist the whole truck: reg/driver/trip/target + the staged
   /// documents + the running tally — the sheet shows it for the day.
   Future<void> _persist() async {
+    // Never write before the persisted state has been restored — an
+    // empty in-memory state must not overwrite stored documents.
+    final restore = _restoreFuture;
+    if (restore != null) await restore;
+    if (!mounted) return;
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
       final repo = context.read<EntryRepository>();

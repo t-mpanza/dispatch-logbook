@@ -14,6 +14,7 @@ import '../../data/models/trip.dart';
 import 'stocks_entry_detail_screen.dart';
 import '../../data/services/audio_service.dart';
 import '../../data/repositories/entry_repository.dart';
+import '../../dispatch/domain/manifest_codec.dart';
 import '../entry_route.dart';
 import '../widgets/counter_panel.dart';
 import '../widgets/counter_progress.dart';
@@ -223,6 +224,11 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
           );
           final ibtDocs = sheetTrip?.ibtDocuments ?? [];
           final hasIbt = ibtDocs.isNotEmpty;
+          // INV/DIBT documents — the truck's manifest. Same visibility
+          // as IBTs everywhere, not just inside the truck screen
+          // (Sir Kiddow, 2026-12-08: INVs were "count only, never the
+          // inside").
+          final manifestDocs = ManifestCodec.decode(sheetTrip?.manifestJson);
 
           // Delegate to the dedicated Stocks IBT screen for rich, line-item
           // specific tracking (single source of truth: entry_route.dart).
@@ -316,13 +322,16 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                                 ),
                                 Row(
                                   children: [
-                                    Text(
-                                      '${AppFormatters.formatDayLabel(currentEntry.createdAt)} · ${AppFormatters.formatTimeHHmm(currentEntry.createdAt)}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.dynamicTextMuted(
-                                          context,
+                                    Expanded(
+                                      child: Text(
+                                        '${AppFormatters.formatDayLabel(currentEntry.createdAt)} · ${AppFormatters.formatTimeHHmm(currentEntry.createdAt)}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.dynamicTextMuted(
+                                            context,
+                                          ),
                                         ),
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     if (_isSaved) ...[
@@ -671,6 +680,160 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                                     ),
                                     const SizedBox(height: 6),
                                   ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                        if (manifestDocs.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          for (final doc in manifestDocs) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(14),
+                              decoration: GlassDecorations.glassCard(
+                                context: context,
+                                borderRadius: 16,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.infoStrong(context)
+                                              .withValues(alpha: 0.15),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          border: Border.all(
+                                            color: AppColors.infoStrong(
+                                              context,
+                                            ).withValues(alpha: 0.3),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          doc.documentNo,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.infoStrong(
+                                              context,
+                                            ),
+                                            fontFamily: 'monospace',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${doc.loaded}/${doc.total} loaded',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: doc.loaded >= doc.total &&
+                                                    doc.total > 0
+                                                ? AppColors.successStrong(
+                                                    context,
+                                                  )
+                                                : AppColors.dynamicTextMuted(
+                                                    context,
+                                                  ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (doc.customer?.isNotEmpty == true) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      doc.customer!,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.dynamicTextPrimary(
+                                          context,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 5,
+                                    runSpacing: 5,
+                                    children: [
+                                      for (final slip in doc.slips)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: slip.isLoaded
+                                                ? AppColors.successStrong(
+                                                    context,
+                                                  ).withValues(alpha: 0.14)
+                                                : AppColors.dynamicSurfaceSunk(
+                                                    context,
+                                                  ),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: slip.isLoaded
+                                                  ? AppColors.successStrong(
+                                                      context,
+                                                    ).withValues(alpha: 0.4)
+                                                  : AppColors.dynamicBorder(
+                                                      context,
+                                                    ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                slip.isLoaded
+                                                    ? Icons
+                                                          .check_circle_rounded
+                                                    : Icons
+                                                          .radio_button_unchecked_rounded,
+                                                size: 11,
+                                                color: slip.isLoaded
+                                                    ? AppColors.successStrong(
+                                                        context,
+                                                      )
+                                                    : AppColors
+                                                          .dynamicTextMuted(
+                                                            context,
+                                                          ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                '${slip.slipNumber ?? '—'}',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontFamily: 'monospace',
+                                                  color: slip.isLoaded
+                                                      ? AppColors.successStrong(
+                                                          context,
+                                                        )
+                                                      : AppColors
+                                                            .dynamicTextPrimary(
+                                                              context,
+                                                            ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),

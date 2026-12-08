@@ -9,6 +9,7 @@ import '../../data/models/loading_sheet_trip.dart';
 import '../../data/repositories/entry_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/services/whatsapp_export_service.dart';
+import '../../dispatch/domain/manifest_codec.dart';
 import '../viewmodels/loading_sheet_viewmodel.dart';
 import '../widgets/ibt_line_items_sheet.dart';
 import '../widgets/truck_load_dialog.dart';
@@ -815,6 +816,48 @@ class _TruckCard extends StatelessWidget {
                             color: AppColors.dynamicAccent(context),
                           ),
                         ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if ((trip.manifestJson ?? '').isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.dynamicCardSurface(context),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.infoStrong(
+                      context,
+                    ).withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.description_outlined,
+                      size: 16,
+                      color: AppColors.infoStrong(context),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        ManifestCodec.decode(
+                          trip.manifestJson,
+                        ).map((d) => '${d.documentNo} (${d.loaded}/${d.total})').join('  •  '),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.dynamicTextPrimary(context),
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
