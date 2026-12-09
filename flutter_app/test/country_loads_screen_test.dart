@@ -136,9 +136,12 @@ void main() {
       expect(find.text('PRELOAD INVS'), findsOneWidget);
       expect(find.text('FETCH'), findsOneWidget);
       expect(find.text('1 TRUCKS'), findsOneWidget);
-      expect(find.text('1/3 LOADED'), findsOneWidget);
+      // The day strip shows the fraction AND what's still left.
+      expect(find.text('1/3'), findsNWidgets(2)); // strip + truck card
+      expect(find.text('2 LEFT'), findsNWidgets(2)); // strip + truck card
       expect(find.text('COUNTRY · HW72JS'), findsOneWidget);
-      expect(find.text('2 customers · Thabo'), findsOneWidget);
+      // Customers done/total + remaining on the card.
+      expect(find.text('0/2 customers · Thabo'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -162,10 +165,13 @@ void main() {
       expect(find.byType(CountryTruckScreen), findsOneWidget);
       expect(find.text('EPS COURIERS SERVICES'), findsOneWidget);
       expect(find.text('KANYI ILANGA TRADING'), findsOneWidget);
-      // EPS is incomplete → NOW LOADING highlights it (1/2 loaded).
+      // EPS is incomplete → NOW LOADING highlights it (1/2 done · 1 left).
       expect(find.text('1/2'), findsOneWidget);
       expect(find.text('0/1'), findsOneWidget);
       expect(find.textContaining('NOW LOADING'), findsOneWidget);
+      expect(find.textContaining('1 left'), findsWidgets);
+      // Truck-level remaining in the status bar (and header).
+      expect(find.text('2 LEFT'), findsWidgets);
       // Drag handles + arrows present for ordering.
       expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
       expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsWidgets);
@@ -403,6 +409,23 @@ void main() {
       );
       expect(options.selectedRows.length, 1);
       expect(options.selectedRows.single.customerName, 'KANYI ILANGA TRADING');
+    });
+
+    test('the LEFT column prints what is still to scan', () async {
+      final options = CountryLoadPrintOptions(
+        reg: 'HW72JS',
+        despatchedBy: '',
+        receivedBy: '',
+        columns: const [
+          CountryLoadColumn.customer,
+          CountryLoadColumn.loaded,
+          CountryLoadColumn.remaining,
+        ],
+        customerNames: {'EPS COURIERS SERVICES'},
+        rows: sampleSheet().rows,
+      );
+      final bytes = await PdfExportService.generateCountryLoadsPdf(options);
+      expect(bytes.length, greaterThan(1000));
     });
   });
 }

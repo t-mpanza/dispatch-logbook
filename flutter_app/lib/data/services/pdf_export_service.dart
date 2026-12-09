@@ -12,6 +12,7 @@ enum CountryLoadColumn {
   customer('CUSTOMER'),
   total('TOTAL'),
   loaded('LOADED'),
+  remaining('LEFT'),
   reg('REG'),
   driver('DRIVER');
 
@@ -428,6 +429,7 @@ class PdfExportService {
       CountryLoadColumn.customer => row.customerName,
       CountryLoadColumn.total => '${row.totalTyres}',
       CountryLoadColumn.loaded => '${row.loadedTyres}',
+      CountryLoadColumn.remaining => '${row.remainingTyres}',
       CountryLoadColumn.reg => options.reg,
       CountryLoadColumn.driver => options.driver,
     };

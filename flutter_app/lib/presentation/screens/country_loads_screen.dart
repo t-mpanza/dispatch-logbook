@@ -861,43 +861,88 @@ class _StatsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final left = total - loaded;
+    final done = total > 0 && left <= 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.infoStrong(context).withValues(alpha: 0.16),
-            AppColors.infoStrong(context).withValues(alpha: 0.05),
-          ],
+          colors: done
+              ? [
+                  AppColors.successStrong(context).withValues(alpha: 0.18),
+                  AppColors.successStrong(context).withValues(alpha: 0.05),
+                ]
+              : [
+                  AppColors.infoStrong(context).withValues(alpha: 0.16),
+                  AppColors.infoStrong(context).withValues(alpha: 0.05),
+                ],
         ),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: AppColors.infoStrong(context).withValues(alpha: 0.35),
+          color: (done
+                  ? AppColors.successStrong(context)
+                  : AppColors.infoStrong(context))
+              .withValues(alpha: 0.35),
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.local_shipping_rounded,
-              size: 22, color: AppColors.infoStrong(context)),
-          const SizedBox(width: 10),
-          Text(
-            '$trucks TRUCKS',
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.8,
-            ),
+          Row(
+            children: [
+              Icon(
+                Icons.local_shipping_rounded,
+                size: 22,
+                color: done
+                    ? AppColors.successStrong(context)
+                    : AppColors.infoStrong(context),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '$trucks TRUCKS',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                total > 0 ? '$loaded/$total' : '$loaded',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                done
+                    ? 'ALL DONE'
+                    : total > 0
+                        ? '$left LEFT'
+                        : 'NO TYRES',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                  color: done
+                      ? AppColors.successStrong(context)
+                      : AppColors.warningStrong(context),
+                ),
+              ),
+            ],
           ),
-          const Spacer(),
-          Text(
-            total > 0 ? '$loaded/$total LOADED' : '$loaded LOADED',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w900,
-              fontFamily: 'monospace',
-              color: total > 0 && loaded >= total
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: total > 0 ? loaded / total : 0,
+              minHeight: 7,
+              backgroundColor: AppColors.dynamicSurfaceSunk(context),
+              color: done
                   ? AppColors.successStrong(context)
-                  : AppColors.dynamicTextPrimary(context),
+                  : AppColors.infoStrong(context),
             ),
           ),
         ],
@@ -1085,11 +1130,15 @@ class _TruckCard extends StatelessWidget {
     final reg = trip?.reg ?? '';
     final loaded = trip?.quantityLoaded ?? 0;
     final total = trip?.targetQuantity ?? entry.expectedTotal ?? 0;
+    final left = total - loaded;
     final complete = total > 0 && loaded >= total;
     final customerNames = trip?.countrySheetJson != null
         ? _customerNames(trip!.countrySheetJson!)
         : const <String>[];
     final customers = customerNames.length;
+    final customersDone = trip?.countrySheetJson != null
+        ? _customersDone(trip!.countrySheetJson!)
+        : 0;
     return Material(
       color: AppColors.dynamicSurfaceRaised(context),
       borderRadius: BorderRadius.circular(14),
@@ -1138,7 +1187,7 @@ class _TruckCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '$customers customers'
+                      '$customersDone/$customers customers'
                       '${trip?.driverName.isNotEmpty == true ? ' · ${trip!.driverName}' : ''}',
                       style: TextStyle(
                         fontSize: 11.5,
@@ -1160,19 +1209,48 @@ class _TruckCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: total > 0 ? loaded / total : 0,
+                        minHeight: 5,
+                        backgroundColor:
+                            AppColors.dynamicSurfaceSunk(context),
+                        color: complete
+                            ? AppColors.successStrong(context)
+                            : AppColors.infoStrong(context),
+                      ),
+                    ),
                   ],
                 ),
               ),
-              Text(
-                total > 0 ? '$loaded/$total' : '$loaded',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w900,
-                  fontFamily: 'monospace',
-                  color: complete
-                      ? AppColors.successStrong(context)
-                      : AppColors.dynamicTextPrimary(context),
-                ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    total > 0 ? '$loaded/$total' : '$loaded',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      fontFamily: 'monospace',
+                      color: complete
+                          ? AppColors.successStrong(context)
+                          : AppColors.dynamicTextPrimary(context),
+                    ),
+                  ),
+                  if (!complete && total > 0)
+                    Text(
+                      '$left LEFT',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                        color: AppColors.warningStrong(context),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(width: 6),
               Icon(
@@ -1196,6 +1274,33 @@ class _TruckCard extends StatelessWidget {
       ];
     } catch (_) {
       return const [];
+    }
+  }
+
+  int _customersDone(String raw) {
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      var done = 0;
+      for (final r in (m['rows'] as List? ?? const [])) {
+        if (r is! Map<String, dynamic>) continue;
+        var loaded = 0, total = 0;
+        for (final inv in (r['invoices'] as List? ?? const [])) {
+          if (inv is! Map<String, dynamic>) continue;
+          final invTotal =
+              (inv['total'] as num?)?.toInt() ??
+              (inv['slips'] as List?)?.length ??
+              0;
+          final slips = inv['slips'] as List? ?? const [];
+          final invLoaded =
+              slips.where((s) => s is Map && s['loaded'] == 1).length;
+          total += invTotal;
+          loaded += invLoaded;
+        }
+        if (total > 0 && loaded >= total) done++;
+      }
+      return done;
+    } catch (_) {
+      return 0;
     }
   }
 }

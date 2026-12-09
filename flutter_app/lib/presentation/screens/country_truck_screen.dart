@@ -929,7 +929,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                 ),
               ),
               SizedBox(
-                width: 52,
+                width: 62,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
@@ -942,6 +942,16 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                   ),
                 ),
               ),
+              if (total > 0 && loaded < total)
+                Text(
+                  '${total - loaded} LEFT',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    color: AppColors.warningStrong(context),
+                  ),
+                ),
             ],
           ),
         ],
@@ -1007,14 +1017,30 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                           color: AppColors.dynamicTextMuted(context),
                         ),
                       )
-                    : Text(
-                        'NOW LOADING — ${active.markNumber ?? ''} ${active.customerName}',
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'NOW LOADING — ${active.markNumber ?? ''} ${active.customerName}',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${active.loadedTyres}/${active.totalTyres} done'
+                            ' · ${active.remainingTyres} left',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: active.remainingTyres > 0
+                                  ? AppColors.warningStrong(context)
+                                  : AppColors.successStrong(context),
+                            ),
+                          ),
+                        ],
                       ),
           ),
           if (!allDone && active != null)
@@ -1361,6 +1387,15 @@ class _CountryRowCard extends StatelessWidget {
                                   : AppColors.dynamicTextPrimary(context),
                             ),
                           ),
+                          if (!complete && row.totalTyres > 0)
+                            Text(
+                              '${row.remainingTyres} left',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.warningStrong(context),
+                              ),
+                            ),
                           const SizedBox(width: 2),
                           Icon(
                             isOpen
@@ -1452,7 +1487,7 @@ class _CountryRowCard extends StatelessWidget {
                       child: Row(
                         children: [
                           Text(
-                            inv.documentNo,
+                            '${inv.documentNo} · ${inv.loadedCount}/${inv.totalTyres}',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w900,
@@ -1556,6 +1591,8 @@ class _ScanStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final left = total - loaded;
+    final done = total > 0 && left <= 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       color: AppColors.dynamicSurfaceSunk(context),
@@ -1581,17 +1618,40 @@ class _ScanStatusBar extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          Text(
-            total > 0 ? '$loaded/$total LOADED' : 'NO SHEET YET',
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w900,
-              fontFamily: 'monospace',
-              color: total > 0 && loaded >= total
-                  ? AppColors.successStrong(context)
-                  : AppColors.dynamicTextPrimary(context),
+          if (total > 0) ...[
+            Text(
+              '$loaded/$total',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'monospace',
+                color: done
+                    ? AppColors.successStrong(context)
+                    : AppColors.dynamicTextPrimary(context),
+              ),
             ),
-          ),
+            const SizedBox(width: 5),
+            Text(
+              done ? 'ALL DONE' : '$left LEFT',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.6,
+                color: done
+                    ? AppColors.successStrong(context)
+                    : AppColors.warningStrong(context),
+              ),
+            ),
+          ] else
+            Text(
+              'NO SHEET YET',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'monospace',
+                color: AppColors.dynamicTextPrimary(context),
+              ),
+            ),
         ],
       ),
     );
@@ -1620,6 +1680,7 @@ class _CountryPrintSheetState extends State<_CountryPrintSheet> {
     CountryLoadColumn.customer,
     CountryLoadColumn.total,
     CountryLoadColumn.loaded,
+    CountryLoadColumn.remaining,
     CountryLoadColumn.driver,
   };
   late final Set<String> _rows = {

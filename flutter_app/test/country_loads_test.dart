@@ -154,6 +154,12 @@ void main() {
       expect(row.invoices.single.slips.single.previousReg, 'HW72JS');
       expect(restored.loadedTyres, 1);
       expect(restored.totalTyres, 2);
+      // What's still left (Sir Kiddow, 2026-12-09).
+      expect(restored.remainingTyres, 1);
+      expect(restored.rows.single.remainingTyres, 1);
+      expect(restored.rows.single.invoices.single.remainingCount, 1);
+      expect(restored.completedCustomers, 0);
+      expect(restored.customerCount, 1);
     });
 
     test('nextUp follows scan order — first incomplete row, top to bottom',

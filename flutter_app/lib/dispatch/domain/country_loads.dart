@@ -21,6 +21,9 @@ class CountryInvoice {
   /// otherwise the fetched slip count.
   int get totalTyres => total ?? slips.length;
 
+  /// What's still left to scan on this INV (Sir Kiddow, 2026-12-09).
+  int get remainingCount => totalTyres - loadedCount;
+
   Map<String, dynamic> toJson() => {
     'documentNo': documentNo,
     'customerName': customerName,
@@ -55,6 +58,9 @@ class CountryLoadRow {
 
   int get totalTyres => invoices.fold(0, (s, i) => s + i.totalTyres);
   int get loadedTyres => invoices.fold(0, (s, i) => s + i.loadedCount);
+
+  /// Tyres still left for this customer (Sir Kiddow, 2026-12-09).
+  int get remainingTyres => totalTyres - loadedTyres;
   bool get isComplete => totalTyres > 0 && loadedTyres >= totalTyres;
 
   Map<String, dynamic> toJson() => {
@@ -100,6 +106,13 @@ class CountryTruckSheet {
 
   int get totalTyres => rows.fold(0, (s, r) => s + r.totalTyres);
   int get loadedTyres => rows.fold(0, (s, r) => s + r.loadedTyres);
+
+  /// Tyres still left on this truck (Sir Kiddow, 2026-12-09).
+  int get remainingTyres => totalTyres - loadedTyres;
+
+  /// Customers fully loaded vs total.
+  int get completedCustomers => rows.where((r) => r.isComplete).length;
+  int get customerCount => rows.length;
 
   /// The next row to load — the first incomplete row in scan order.
   CountryLoadRow? get nextUp {
