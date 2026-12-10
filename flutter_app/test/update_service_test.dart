@@ -36,7 +36,7 @@ void main() {
         final mockReleases = [{"tag_name": "v2.0.55", "name": "Dispatch Diary Standard Mainline", "body": "Standard main branch release", "assets": [{"name": "app-release.apk", "browser_download_url": "https://github.com/t-mpanza/dispatch-logbook/releases/download/v2.0.55/app-release.apk"}]}];
         return http.Response(jsonEncode(mockReleases), 200);
       });
-      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(updateInfo.hasUpdate, isFalse);
       expect(updateInfo.releaseChannel, equals('Dispatch Diary'));
     });
@@ -57,7 +57,7 @@ void main() {
         final mockReleases = [{"tag_name": "main", "name": "Branch snapshot", "draft": false, "assets": [{"name": "DispatchDiary-main.apk", "browser_download_url": "https://example.com/main.apk"}]}];
         return http.Response(jsonEncode(mockReleases), 200);
       });
-      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(updateInfo.hasUpdate, isFalse);
       expect(updateInfo.latestVersion, isNot(equals('main')));
     });
@@ -67,7 +67,7 @@ void main() {
         final mockReleases = [{"tag_name": "v2.1.1", "name": "Older release", "draft": false, "assets": [{"name": "DispatchDiary-v2.1.1.apk", "browser_download_url": "https://example.com/old.apk"}]}];
         return http.Response(jsonEncode(mockReleases), 200);
       });
-      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final updateInfo = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(updateInfo.hasUpdate, isFalse);
       expect(updateInfo.apkDownloadUrl, isNull);
     });

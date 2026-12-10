@@ -154,6 +154,7 @@ void main() {
 
         final info = await UpdateService.checkForUpdates(
           client: mockHttpClient,
+          currentVersion: 'v4.0.0',
         );
         expect(info.latestVersion, equals('v4.2.0'));
         expect(info.apkDownloadUrl, equals('https://example.com/v4.2.0.apk'));
@@ -194,6 +195,7 @@ void main() {
 
         final info = await UpdateService.checkForUpdates(
           client: mockHttpClient,
+          currentVersion: 'v4.0.0',
         );
         expect(info.latestVersion, equals('v4.1.5'));
         expect(info.apkDownloadUrl, equals('https://example.com/v4.1.5.apk'));
@@ -234,6 +236,7 @@ void main() {
 
         final info = await UpdateService.checkForUpdates(
           client: mockHttpClient,
+          currentVersion: 'v4.0.0',
         );
         expect(info.latestVersion, equals('v4.2.0'));
         expect(info.apkDownloadUrl, equals('https://example.com/valid.apk'));
@@ -273,6 +276,7 @@ void main() {
 
         final info = await UpdateService.checkForUpdates(
           client: mockHttpClient,
+          currentVersion: 'v4.0.0',
         );
         expect(info.latestVersion, equals('v4.2.0'));
         expect(info.apkDownloadUrl, equals('https://example.com/app.apk'));
@@ -284,7 +288,7 @@ void main() {
         return http.Response(jsonEncode([]), 200);
       });
 
-      final info = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final info = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(info.hasUpdate, isFalse);
       expect(info.apkDownloadUrl, isNull);
     });
@@ -294,7 +298,7 @@ void main() {
         return http.Response('Not Found', 404);
       });
 
-      final info = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final info = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(info.hasUpdate, isFalse);
       expect(info.releaseNotes, contains('404'));
     });
@@ -304,7 +308,7 @@ void main() {
         return http.Response('Invalid Non-JSON response', 200);
       });
 
-      final info = await UpdateService.checkForUpdates(client: mockHttpClient);
+      final info = await UpdateService.checkForUpdates(client: mockHttpClient, currentVersion: 'v4.0.0');
       expect(info.hasUpdate, isFalse);
       expect(info.releaseNotes, contains('Could not fetch updates'));
     });
