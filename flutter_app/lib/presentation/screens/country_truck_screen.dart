@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/scan_sounds.dart';
 import '../../data/models/entry.dart';
@@ -18,6 +19,8 @@ import '../../dispatch/domain/country_loads.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
+import '../widgets/tyre_block.dart';
+import '../widgets/ui_kit.dart';
 
 /// ONE country truck's sheet — REG == TRUCK (Sir Kiddow, 2026-12-08).
 ///
@@ -585,7 +588,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(
           color: done
               ? AppColors.successStrong(context)
@@ -645,7 +648,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
             ],
           ),
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppSpacing.radiusPill,
             child: LinearProgressIndicator(
               value: target > 0 ? count / target : 0,
               minHeight: 5,
@@ -657,36 +660,12 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
           ),
           const SizedBox(height: 8),
           for (final s in sheet.manualSlips)
-            InkWell(
-              onTap: () => _promptUnloadManual(s),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.check_circle_rounded,
-                      size: 16,
-                      color: AppColors.successStrong(context),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        [
-                          if (s.size != null && s.size!.isNotEmpty) s.size!,
-                          if (s.slipNumber != null) '${s.slipNumber}',
-                          s.displayLabel,
-                        ].where((t) => t.isNotEmpty).join(' · '),
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          fontFamily: 'monospace',
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: TyreBlock(
+                tyre: s,
+                loaded: true,
+                onTap: () => _promptUnloadManual(s),
               ),
             ),
         ],
@@ -1112,30 +1091,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                   total: total,
                 ),
                 if (_banner != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    color: _bannerOk
-                        ? AppColors.successStrong(
-                            context,
-                          ).withValues(alpha: 0.12)
-                        : AppColors.errorStrong(
-                            context,
-                          ).withValues(alpha: 0.12),
-                    child: Text(
-                      _banner!,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: _bannerOk
-                            ? AppColors.successStrong(context)
-                            : AppColors.errorStrong(context),
-                      ),
-                    ),
-                  ),
+                  BannerStrip(message: _banner!, ok: _bannerOk),
                 Expanded(
                   child: sheet == null
                       ? const SizedBox.shrink()
@@ -1182,7 +1138,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Row(
@@ -1294,7 +1250,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                   AppColors.infoStrong(context).withValues(alpha: 0.06),
                 ],
         ),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(
           color: allDone
               ? AppColors.successStrong(context).withValues(alpha: 0.5)
@@ -1413,7 +1369,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -1473,7 +1429,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                           color: AppColors.infoStrong(
                             context,
                           ).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppSpacing.radiusPill,
                           border: Border.all(
                             color: AppColors.infoStrong(
                               context,
@@ -1585,7 +1541,7 @@ class _CountryRowCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(
           color: complete
               ? AppColors.successStrong(context)
@@ -1637,7 +1593,7 @@ class _CountryRowCard extends StatelessWidget {
                                 context,
                               ).withValues(alpha: 0.16)
                             : AppColors.dynamicSurfaceSunk(context),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: AppSpacing.radiusInner,
                     border: Border.all(
                       color: complete
                           ? AppColors.successStrong(context)
@@ -1760,7 +1716,7 @@ class _CountryRowCard extends StatelessWidget {
                     color: AppColors.infoStrong(
                       context,
                     ).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: AppSpacing.radiusPill,
                   ),
                   child: Text(
                     'LOADING',
@@ -1775,7 +1731,7 @@ class _CountryRowCard extends StatelessWidget {
             ],
           ),
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppSpacing.radiusPill,
             child: LinearProgressIndicator(
               value: row.totalTyres > 0
                   ? row.loadedTyres / row.totalTyres
@@ -1792,7 +1748,7 @@ class _CountryRowCard extends StatelessWidget {
               margin: const EdgeInsets.fromLTRB(8, 6, 8, 10),
               decoration: BoxDecoration(
                 color: AppColors.dynamicSurfaceSunk(context),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: AppSpacing.radiusInner,
               ),
               child: Column(
                 children: [
@@ -1826,45 +1782,17 @@ class _CountryRowCard extends StatelessWidget {
                       ),
                     ),
                     for (final t in inv.slips)
-                      InkWell(
-                        onTap: t.isLoaded
-                            ? () => onUnload(t, inv)
-                            : null,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                t.isLoaded
-                                    ? Icons.check_circle_rounded
-                                    : Icons.radio_button_unchecked_rounded,
-                                size: 16,
-                                color: t.isLoaded
-                                    ? AppColors.successStrong(context)
-                                    : AppColors.dynamicTextMuted(context),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${t.slipNumber ?? '—'} · ${t.displayLabel}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontFamily: 'monospace',
-                                    color: t.isLoaded
-                                        ? AppColors.dynamicTextMuted(context)
-                                        : AppColors.dynamicTextPrimary(
-                                            context,
-                                          ),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        child: TyreBlock(
+                          tyre: t,
+                          loaded: t.isLoaded,
+                          onTap: t.isLoaded
+                              ? () => onUnload(t, inv)
+                              : null,
                         ),
                       ),
                   ],
@@ -2192,7 +2120,7 @@ class _CountryPrintSheetState extends State<_CountryPrintSheet> {
           color: on
               ? AppColors.infoStrong(context).withValues(alpha: 0.14)
               : AppColors.dynamicSurfaceSunk(context),
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: AppSpacing.radiusPill,
           border: Border.all(
             color: on
                 ? AppColors.infoStrong(context)

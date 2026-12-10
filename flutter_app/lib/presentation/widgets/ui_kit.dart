@@ -602,3 +602,161 @@ class ActionTile extends StatelessWidget {
     );
   }
 }
+
+/// Inline feedback strip — the ONE banner shape for every screen
+/// (replaces the hand-rolled `_showBanner` containers).
+class BannerStrip extends StatelessWidget {
+  final String message;
+  final bool ok;
+  final VoidCallback? onTap;
+
+  const BannerStrip({super.key, required this.message, this.ok = false, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ok
+        ? AppColors.successStrong(context)
+        : AppColors.errorStrong(context);
+    final strip = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      color: color.withValues(alpha: 0.12),
+      child: Text(
+        message,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+    if (onTap == null) return strip;
+    return GestureDetector(onTap: onTap, child: strip);
+  }
+}
+
+/// A progress bar with an optional fraction label and "N LEFT" tail —
+/// the ONE progress shape (replaces 12+ hand-rolled LinearProgressIndicators).
+class ProgressPill extends StatelessWidget {
+  final int loaded;
+  final int total;
+  final bool showLeft;
+  final double height;
+
+  const ProgressPill({
+    super.key,
+    required this.loaded,
+    required this.total,
+    this.showLeft = false,
+    this.height = 5,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final done = total > 0 && loaded >= total;
+    final color = done
+        ? AppColors.successStrong(context)
+        : AppColors.infoStrong(context);
+    return Row(
+      children: [
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(height),
+            child: LinearProgressIndicator(
+              value: total > 0 ? (loaded / total).clamp(0.0, 1.0) : 0,
+              minHeight: height,
+              backgroundColor: AppColors.dynamicSurfaceSunk(context),
+              color: color,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          '$loaded/$total',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'monospace',
+            color: done
+                ? AppColors.successStrong(context)
+                : AppColors.dynamicTextPrimary(context),
+          ),
+        ),
+        if (showLeft && !done && total > 0) ...[
+          const SizedBox(width: 5),
+          Text(
+            '${total - loaded} LEFT',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+              color: AppColors.warningStrong(context),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// A compact highlighted label — counts, tags, "N left" markers.
+class CountBadge extends StatelessWidget {
+  final String label;
+  final PillTone tone;
+  final IconData? icon;
+
+  const CountBadge({
+    super.key,
+    required this.label,
+    this.tone = PillTone.neutral,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = _badgeFg(tone, context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: fg.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.5,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Color _badgeFg(PillTone tone, BuildContext context) {
+    switch (tone) {
+      case PillTone.success:
+        return AppColors.successStrong(context);
+      case PillTone.warning:
+        return AppColors.warningStrong(context);
+      case PillTone.error:
+        return AppColors.errorStrong(context);
+      case PillTone.info:
+        return AppColors.infoStrong(context);
+      case PillTone.brand:
+        return AppColors.dynamicAccent(context);
+      case PillTone.neutral:
+        return AppColors.dynamicTextMuted(context);
+    }
+  }
+}

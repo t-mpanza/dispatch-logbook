@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -14,6 +15,7 @@ import '../../data/repositories/entry_repository.dart';
 import '../../data/services/database_service.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/country_loads.dart';
+import '../widgets/ui_kit.dart';
 import 'country_truck_screen.dart';
 
 /// COUNTRY LOADS home — the day's country trucks + the PLAN phase.
@@ -718,7 +720,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -750,7 +752,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
               ),
               isDense: true,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppSpacing.radiusPill,
               ),
             ),
           ),
@@ -923,8 +925,7 @@ class _StatsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final left = total - loaded;
-    final done = total > 0 && left <= 0;
+    final done = total > 0 && loaded >= total;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -939,7 +940,7 @@ class _StatsStrip extends StatelessWidget {
                   AppColors.infoStrong(context).withValues(alpha: 0.05),
                 ],
         ),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(
           color: (done
                   ? AppColors.successStrong(context)
@@ -969,43 +970,22 @@ class _StatsStrip extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                total > 0 ? '$loaded/$total' : '$loaded',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w900,
-                  fontFamily: 'monospace',
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                done
-                    ? 'ALL DONE'
-                    : total > 0
-                        ? '$left LEFT'
-                        : 'NO TYRES',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.8,
-                  color: done
-                      ? AppColors.successStrong(context)
-                      : AppColors.warningStrong(context),
-                ),
-              ),
+              if (done && total > 0)
+                CountBadge(
+                  label: 'ALL DONE',
+                  tone: PillTone.success,
+                  icon: Icons.check_circle_rounded,
+                )
+              else if (total <= 0)
+                CountBadge(label: 'NO TYRES', tone: PillTone.neutral),
             ],
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(5),
-            child: LinearProgressIndicator(
-              value: total > 0 ? loaded / total : 0,
-              minHeight: 7,
-              backgroundColor: AppColors.dynamicSurfaceSunk(context),
-              color: done
-                  ? AppColors.successStrong(context)
-                  : AppColors.infoStrong(context),
-            ),
+          ProgressPill(
+            loaded: loaded,
+            total: total,
+            showLeft: true,
+            height: 7,
           ),
         ],
       ),
@@ -1035,7 +1015,7 @@ class _PlanChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: AppSpacing.radiusPill,
         border: Border.all(color: color.withValues(alpha: 0.45)),
       ),
       child: Row(
@@ -1107,7 +1087,7 @@ class _AssignRow extends StatelessWidget {
         color: selected
             ? AppColors.infoStrong(context).withValues(alpha: 0.1)
             : AppColors.dynamicSurfaceSunk(context),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(
           color: selected
               ? AppColors.infoStrong(context)
@@ -1220,7 +1200,6 @@ class _TruckCard extends StatelessWidget {
     final reg = trip?.reg ?? '';
     final loaded = trip?.quantityLoaded ?? 0;
     final total = trip?.targetQuantity ?? entry.expectedTotal ?? 0;
-    final left = total - loaded;
     final complete = total > 0 && loaded >= total;
     final sheet = trip?.countrySheetJson != null
         ? _sheetFromJson(trip!.countrySheetJson!)
@@ -1233,9 +1212,9 @@ class _TruckCard extends StatelessWidget {
             .toList();
     return Material(
       color: AppColors.dynamicSurfaceRaised(context),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: AppSpacing.radiusCard,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(13),
@@ -1248,7 +1227,7 @@ class _TruckCard extends StatelessWidget {
                   color: complete
                       ? AppColors.successStrong(context).withValues(alpha: 0.16)
                       : AppColors.infoStrong(context).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppSpacing.radiusInner,
                 ),
                 child: Center(
                   child: Text(
@@ -1302,47 +1281,16 @@ class _TruckCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: total > 0 ? loaded / total : 0,
-                        minHeight: 5,
-                        backgroundColor:
-                            AppColors.dynamicSurfaceSunk(context),
-                        color: complete
-                            ? AppColors.successStrong(context)
-                            : AppColors.infoStrong(context),
+                    SizedBox(
+                      width: 170,
+                      child: ProgressPill(
+                        loaded: loaded,
+                        total: total,
+                        showLeft: true,
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    total > 0 ? '$loaded/$total' : '$loaded',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w900,
-                      fontFamily: 'monospace',
-                      color: complete
-                          ? AppColors.successStrong(context)
-                          : AppColors.dynamicTextPrimary(context),
-                    ),
-                  ),
-                  if (!complete && total > 0)
-                    Text(
-                      '$left LEFT',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                        color: AppColors.warningStrong(context),
-                      ),
-                    ),
-                ],
               ),
               const SizedBox(width: 6),
               Icon(
