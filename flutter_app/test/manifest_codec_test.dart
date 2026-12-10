@@ -93,5 +93,24 @@ void main() {
       expect(restored.single.loaded, 1);
       expect(restored.single.total, 2);
     });
+
+    test('MANUAL blocks carry the target count through JSON', () {
+      const manual = ManifestDoc(
+        stream: 'manual',
+        documentNo: 'MANUAL',
+        target: 5,
+        slips: [
+          SlipTyre(uid: 'AAA', slipNumber: 1, loaded: 1),
+          SlipTyre(uid: 'BBB', slipNumber: 2, loaded: 1),
+        ],
+      );
+      final restored = ManifestCodec.decode(
+        ManifestCodec.encode(const [manual]),
+      ).single;
+      expect(restored.stream, 'manual');
+      expect(restored.target, 5);
+      expect(restored.loaded, 2);
+      expect(restored.total, 5); // target, not slips length
+    });
   });
 }

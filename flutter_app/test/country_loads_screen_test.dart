@@ -140,8 +140,8 @@ void main() {
       expect(find.text('1/3'), findsNWidgets(2)); // strip + truck card
       expect(find.text('2 LEFT'), findsNWidgets(2)); // strip + truck card
       expect(find.text('COUNTRY · HW72JS'), findsOneWidget);
-      // Customers done/total + remaining on the card.
-      expect(find.text('0/2 customers · Thabo'), findsOneWidget);
+      // INV done/total + remaining on the card.
+      expect(find.text('0/2 INVs done · Thabo'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -371,6 +371,37 @@ void main() {
       expect(find.textContaining('96975622'), findsOneWidget);
       // The other customer's slip number does NOT match the prefix.
       expect(find.textContaining('98962067'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('MANUAL in the country truck: count dialog + section',
+      (tester) async {
+    await tester.runAsync(() async {
+      await seedTruck();
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(wrapTruck('country-HW72JS'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tester.pump();
+
+      await tester.tap(find.text('MANUAL'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.text('MANUAL LOAD'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '4');
+      await tester.tap(find.text('START'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      expect(find.text('0/4'), findsOneWidget);
+      // The sheet JSON carries the manual target.
+      final entry = await DatabaseService.getEntryById('country-HW72JS');
+      final trip = entry!.loadingSheetTrips!.first;
+      final sheet = CountryTruckSheet.fromJson(
+        jsonDecode(trip.countrySheetJson!) as Map<String, dynamic>,
+      );
+      expect(sheet.manualTarget, 4);
       expect(tester.takeException(), isNull);
     });
   });

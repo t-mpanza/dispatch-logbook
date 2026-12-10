@@ -178,7 +178,7 @@ class IbtScanApi {
     required String uid,
     required String registration,
     required int personnelId,
-    required String documentNo,
+    String? documentNo,
     int loaded = 1,
     int location = locationId,
   }) {
@@ -186,7 +186,9 @@ class IbtScanApi {
       'uid': uid,
       'registration': registration,
       'personnel_id': personnelId,
-      'document_no': documentNo,
+      // document_no is NULLABLE on the live input (introspected
+      // 2026-12-10) — MANUAL scans commit without it.
+      'document_no': ?documentNo,
       'loaded': loaded,
       'location_id': location,
     };
@@ -250,7 +252,7 @@ class IbtScanApi {
     required String uid,
     required String registration,
     required int personnelId,
-    required String documentNo,
+    String? documentNo,
     int loaded = 1,
     String screen = 'unknown',
   }) async {

@@ -105,6 +105,35 @@ void main() {
     });
   });
 
+  testWidgets('MANUAL block on stocks: count dialog creates the tally card',
+      (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await seedStocksEntry();
+      final repo = EntryRepository();
+      final settings = SettingsRepository();
+
+      await tester.pumpWidget(wrap(repo, settings));
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await tester.pump();
+
+      await tester.tap(find.text('MANUAL'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.text('MANUAL LOAD'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '3');
+      await tester.tap(find.text('START'));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      expect(find.text('0/3'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('arm without NFC hardware shows the unavailable banner — no crash',
       (WidgetTester tester) async {
     await tester.runAsync(() async {

@@ -33,6 +33,19 @@ void main() {
       expect(payload['location_id'], 13);
     });
 
+    test('MANUAL payload skips document_no (nullable on the live input)',
+        () {
+      final payload = IbtScanApi.buildScanPayload(
+        uid: '04A3F9E1C2B4D5',
+        registration: 'MN05XNGP',
+        personnelId: 7,
+        documentNo: null,
+      );
+      expect(payload.containsKey('document_no'), isFalse);
+      expect(payload['uid'], '04A3F9E1C2B4D5');
+      expect(payload['loaded'], 1);
+    });
+
     test('successful == 1 → ScanCommitSuccess', () {
       final result = IbtScanApi.parseCommitResponse({
         'createDispatchDeliveryINV_V2': [

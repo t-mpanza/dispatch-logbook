@@ -2,14 +2,16 @@ import 'dart:convert';
 
 import '../../dispatch/models/slip_tyre.dart';
 
-/// One document inside a trip's manifestJson — an INV or DIBT staged on
-/// the truck (IBTs live in ibtDocuments, not the manifest).
+/// One document inside a trip's manifestJson — an INV, DIBT or MANUAL
+/// block staged on the truck (IBTs live in ibtDocuments, not the
+/// manifest).
 class ManifestDoc {
   const ManifestDoc({
     required this.stream,
     required this.documentNo,
     this.customer,
     this.slips = const [],
+    this.target,
   });
 
   final String stream;
@@ -17,8 +19,11 @@ class ManifestDoc {
   final String? customer;
   final List<SlipTyre> slips;
 
+  /// MANUAL target count — "populate until the number".
+  final int? target;
+
   int get loaded => slips.where((s) => s.isLoaded).length;
-  int get total => slips.length;
+  int get total => target ?? slips.length;
 }
 
 /// Shared decode for `LoadingSheetTrip.manifestJson` — used by the truck
@@ -52,6 +57,7 @@ class ManifestCodec {
             stream: (m['stream'] as String?) ?? 'inv',
             documentNo: (m['documentNo'] as String?) ?? '',
             customer: m['customer'] as String?,
+            target: (m['target'] as num?)?.toInt(),
             slips: (m['slips'] as List<dynamic>? ?? const [])
                 .whereType<Map<String, dynamic>>()
                 .map(SlipTyre.fromJson)
@@ -71,6 +77,7 @@ class ManifestCodec {
         'stream': d.stream,
         'documentNo': d.documentNo,
         'customer': d.customer,
+        if (d.target != null) 'target': d.target,
         'slips': d.slips.map((sl) => sl.toJson()).toList(),
       },
   ]);

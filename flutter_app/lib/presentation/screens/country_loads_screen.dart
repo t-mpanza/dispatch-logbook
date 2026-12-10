@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -111,15 +112,24 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
       var driver = '';
       for (final r in entry.value) {
         driver = r['driver']?.toString() ?? driver;
-        final row = CountryLoadRow(customerName: r['customerName']?.toString() ?? '')
-          ..markNumber = r['markNumber']?.toString();
+        final customer = r['customerName']?.toString() ?? '';
+        // PER-INV (Sir Kiddow, 2026-12-10): every legacy customer row
+        // expands into one row per invoice. The old customer-level chalk
+        // number is dropped — new per-INV numbers are assigned on
+        // staging.
         for (final inv in (r['invoices'] as List? ?? const [])) {
-          if (inv is Map<String, dynamic>) {
-            row.invoices.add(CountryInvoice.fromJson(inv));
-          }
+          if (inv is! Map<String, dynamic>) continue;
+          final invoice = CountryInvoice.fromJson(inv);
+          final row = CountryLoadRow(
+            customerName: invoice.customerName?.isNotEmpty == true
+                ? invoice.customerName!
+                : customer,
+          );
+          row.invoices.add(invoice);
+          rows.add(row);
         }
-        if (row.customerName.isNotEmpty) rows.add(row);
       }
+      rows.sort((a, b) => b.totalTyres.compareTo(a.totalTyres));
       if (rows.isEmpty) continue;
       final sheet = CountryTruckSheet(
         reg: reg == 'UNASSIGNED' ? '' : reg,
@@ -172,6 +182,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
                 Map<String, dynamic>.from(item['invoice'] ?? const {}),
               ),
               assignedReg: item['assignedReg']?.toString(),
+              markNumber: item['markNumber']?.toString(),
             ),
       ];
     } catch (_) {
@@ -180,6 +191,16 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
   }
 
   Future<void> _savePlan() async {
+    // Dedupe by document number — an INV must never linger in the pool
+    // twice (Sir Kiddow, 2026-12-10).
+    final seen = <String>{};
+    final unique = <PlannedInvoice>[];
+    for (final p in _fetched) {
+      if (seen.add(p.invoice.documentNo)) unique.add(p);
+    }
+    _fetched
+      ..clear()
+      ..addAll(unique);
     if (_fetched.isEmpty) {
       await DatabaseService.deleteCountryPlanData(_dayKey);
       return;
@@ -189,7 +210,11 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
       jsonEncode({
         'invoices': [
           for (final p in _fetched)
-            {'invoice': p.invoice.toJson(), 'assignedReg': p.assignedReg},
+            {
+              'invoice': p.invoice.toJson(),
+              'assignedReg': p.assignedReg,
+              'markNumber': p.markNumber,
+            },
         ],
       }),
     );
@@ -249,10 +274,21 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
       for (final inv in batch)
         () async {
           try {
+            // Never fetch an INV the pool already has (dedupe —
+            // Sir Kiddow, 2026-12-10).
+            if (_fetched.any((p) => p.invoice.documentNo == inv)) {
+              setState(() => _pendingInvs.remove(inv));
+              return;
+            }
             final block = await DispatchApi.fetchDeliveryDocument(inv);
             if (!mounted) return;
             if (block == null) {
               setState(() => _fetchErrors[inv] = 'not found');
+              return;
+            }
+            if (_fetched.any((p) => p.invoice.documentNo == inv) ||
+                _onTruckInvs().contains(inv)) {
+              setState(() => _pendingInvs.remove(inv));
               return;
             }
             setState(() {
@@ -354,8 +390,9 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
       }
     }
 
-    // Merge the INV into the right customer row.
-    _mergeInvoice(sheet, planned.invoice);
+    // Merge the INV into its own row, carrying the staging-assigned
+    // chalk number (per-INV — Sir Kiddow, 2026-12-10).
+    _mergeInvoice(sheet, planned.invoice, planned.markNumber);
 
     final updated = base.copyWith(
       entryId: entry?.id,
@@ -392,24 +429,36 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
           );
     await repo.saveEntry(saved);
 
-    setState(() => _fetched.remove(planned));
+    // Remove by document number — never by identity — so the pool can
+    // never keep a stale copy (Sir Kiddow, 2026-12-10).
+    setState(() {
+      _fetched.removeWhere(
+        (p) => p.invoice.documentNo == planned.invoice.documentNo,
+      );
+    });
     await _savePlan();
     await _load();
     AppHaptics.success();
   }
 
-  void _mergeInvoice(CountryTruckSheet sheet, CountryInvoice inv) {
+  void _mergeInvoice(CountryTruckSheet sheet, CountryInvoice inv, String? markNumber) {
+    // PER-INV (Sir Kiddow, 2026-12-10): one row per invoice. If the same
+    // document number is already on the sheet, refresh it in place;
+    // otherwise insert a new row by quantity, biggest first.
     for (final row in sheet.rows) {
-      if (row.customerName == (inv.customerName ?? '').trim()) {
-        if (!row.invoices.any((i) => i.documentNo == inv.documentNo)) {
-          row.invoices.add(inv);
+      if (row.invoices.any((i) => i.documentNo == inv.documentNo)) {
+        final idx = row.invoices.indexWhere((i) => i.documentNo == inv.documentNo);
+        row.invoices[idx] = inv;
+        if (markNumber != null && markNumber.isNotEmpty) {
+          row.markNumber = markNumber;
         }
         return;
       }
     }
-    // New customer: insert by quantity, biggest first (Sir Kiddow,
-    // 2026-12-08: inside a truck the customers start biggest → smallest).
-    final row = CountryLoadRow(customerName: (inv.customerName ?? '').trim());
+    final row = CountryLoadRow(customerName: (inv.customerName ?? '').trim())
+      ..markNumber = (markNumber != null && markNumber.isNotEmpty)
+          ? markNumber
+          : null;
     row.invoices.add(inv);
     final idx = sheet.rows.indexWhere((r) => r.totalTyres < row.totalTyres);
     if (idx < 0) {
@@ -759,6 +808,15 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
                   ),
                 ),
                 const Spacer(),
+                Text(
+                  '${_fetched.length} INVs · ${_fetched.fold<int>(0, (s, p) => s + p.invoice.totalTyres)} tyres',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    fontFamily: 'monospace',
+                    color: AppColors.infoStrong(context),
+                  ),
+                ),
                 if (_selectedDocs.isNotEmpty)
                   TextButton(
                     onPressed: () => setState(() => _selectedDocs.clear()),
@@ -779,6 +837,10 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
                       ? _selectedDocs.remove(planned.invoice.documentNo)
                       : _selectedDocs.add(planned.invoice.documentNo);
                 }),
+                onNumberChanged: (v) {
+                  planned.markNumber = v.trim();
+                  unawaited(_savePlan());
+                },
                 onAssign: () => _pickTruck([planned]),
                 onRemove: () => _removeFetched(planned),
               ),
@@ -1023,6 +1085,7 @@ class _AssignRow extends StatelessWidget {
     required this.planned,
     required this.selected,
     required this.onToggleSelect,
+    required this.onNumberChanged,
     required this.onAssign,
     required this.onRemove,
   });
@@ -1030,6 +1093,7 @@ class _AssignRow extends StatelessWidget {
   final PlannedInvoice planned;
   final bool selected;
   final VoidCallback onToggleSelect;
+  final void Function(String) onNumberChanged;
   final VoidCallback onAssign;
   final VoidCallback onRemove;
 
@@ -1074,8 +1138,7 @@ class _AssignRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${inv.documentNo} · ${inv.totalTyres} tyres'
-                  '${planned.assignedReg != null ? ' · ${planned.assignedReg}' : ''}',
+                  '${inv.documentNo} · ${inv.totalTyres} tyres',
                   style: TextStyle(
                     fontSize: 10.5,
                     fontFamily: 'monospace',
@@ -1085,6 +1148,33 @@ class _AssignRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
+            ),
+          ),
+          // The per-INV chalk number — assigned BEFORE the truck.
+          SizedBox(
+            width: 64,
+            child: TextFormField(
+              initialValue: planned.markNumber ?? '',
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+              ),
+              decoration: InputDecoration(
+                hintText: '#',
+                hintStyle: TextStyle(
+                  fontSize: 11,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+                isDense: true,
+                border: const OutlineInputBorder(),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 8,
+                ),
+              ),
+              onChanged: onNumberChanged,
             ),
           ),
           IconButton(
@@ -1132,13 +1222,15 @@ class _TruckCard extends StatelessWidget {
     final total = trip?.targetQuantity ?? entry.expectedTotal ?? 0;
     final left = total - loaded;
     final complete = total > 0 && loaded >= total;
-    final customerNames = trip?.countrySheetJson != null
-        ? _customerNames(trip!.countrySheetJson!)
-        : const <String>[];
-    final customers = customerNames.length;
-    final customersDone = trip?.countrySheetJson != null
-        ? _customersDone(trip!.countrySheetJson!)
-        : 0;
+    final sheet = trip?.countrySheetJson != null
+        ? _sheetFromJson(trip!.countrySheetJson!)
+        : null;
+    final invDone = sheet?.invoicesDone ?? 0;
+    final invTotal = sheet?.invoicesTotal ?? 0;
+    final customerNames = sheet == null
+        ? const <String>[]
+        : {for (final r in sheet.rows) if (r.customerName.isNotEmpty) r.customerName}
+            .toList();
     return Material(
       color: AppColors.dynamicSurfaceRaised(context),
       borderRadius: BorderRadius.circular(14),
@@ -1187,7 +1279,7 @@ class _TruckCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '$customersDone/$customers customers'
+                      '$invDone/$invTotal INVs done'
                       '${trip?.driverName.isNotEmpty == true ? ' · ${trip!.driverName}' : ''}',
                       style: TextStyle(
                         fontSize: 11.5,
@@ -1264,43 +1356,13 @@ class _TruckCard extends StatelessWidget {
     );
   }
 
-  List<String> _customerNames(String raw) {
+  CountryTruckSheet? _sheetFromJson(String raw) {
     try {
-      final m = jsonDecode(raw) as Map<String, dynamic>;
-      return [
-        for (final r in (m['rows'] as List? ?? const []))
-          if (r is Map<String, dynamic>)
-            r['customerName']?.toString() ?? '',
-      ];
+      return CountryTruckSheet.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
     } catch (_) {
-      return const [];
-    }
-  }
-
-  int _customersDone(String raw) {
-    try {
-      final m = jsonDecode(raw) as Map<String, dynamic>;
-      var done = 0;
-      for (final r in (m['rows'] as List? ?? const [])) {
-        if (r is! Map<String, dynamic>) continue;
-        var loaded = 0, total = 0;
-        for (final inv in (r['invoices'] as List? ?? const [])) {
-          if (inv is! Map<String, dynamic>) continue;
-          final invTotal =
-              (inv['total'] as num?)?.toInt() ??
-              (inv['slips'] as List?)?.length ??
-              0;
-          final slips = inv['slips'] as List? ?? const [];
-          final invLoaded =
-              slips.where((s) => s is Map && s['loaded'] == 1).length;
-          total += invTotal;
-          loaded += invLoaded;
-        }
-        if (total > 0 && loaded >= total) done++;
-      }
-      return done;
-    } catch (_) {
-      return 0;
+      return null;
     }
   }
 }

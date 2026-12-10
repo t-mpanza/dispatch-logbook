@@ -20,6 +20,7 @@ import '../../data/services/ibt_line_ops.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/ibt_scan_engine.dart';
 import '../../dispatch/domain/ibt_search.dart';
+import '../../dispatch/domain/manifest_codec.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
@@ -316,10 +317,11 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
     _reactToDelta(result);
   }
 
-  Widget _buildScanSection(BuildContext context) {
+  Widget _buildScanSection(BuildContext context, Entry currentEntry) {
     final color = _scanArmed
         ? AppColors.successStrong(context)
         : AppColors.infoStrong(context);
+    final manual = _manualDocFrom(currentEntry);
 
     return AppCard(
       padding: const EdgeInsets.all(14),
@@ -383,6 +385,11 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
                       : () => _armScan(),
                   child: Text(_scanArmed ? 'Stop' : 'Arm'),
                 ),
+              // MANUAL — the free-scan block (Sir Kiddow, 2026-12-10).
+              TextButton(
+                onPressed: _scanBusy ? null : () => _addManual(currentEntry),
+                child: const Text('MANUAL'),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -428,9 +435,146 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
               ),
             ],
           ),
+          if (manual != null) ...[
+            const SizedBox(height: 10),
+            _ManualStatusCard(
+              target: manual.target ?? 0,
+              count: manual.loaded,
+              slips: manual.slips,
+              onRemove: () => _removeManual(currentEntry),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  // ── MANUAL (free scan — Sir Kiddow, 2026-12-10) ───────────────────────
+
+  ManifestDoc? _manualDocFrom(Entry entry) {
+    final trip = _primarySheetTrip(entry);
+    final raw = trip?.manifestJson;
+    if (raw == null || raw.isEmpty) return null;
+    for (final d in ManifestCodec.decode(raw)) {
+      if (d.stream == 'manual') return d;
+    }
+    return null;
+  }
+
+  Future<void> _saveManualDoc(Entry entry, ManifestDoc doc) async {
+    final repo = context.read<EntryRepository>();
+    final trips = [...?entry.loadingSheetTrips];
+    final idx = trips.indexWhere((t) => !t.isManual);
+    if (idx < 0) return;
+    final raw = trips[idx].manifestJson;
+    final docs = [...ManifestCodec.decode(raw)]
+      ..removeWhere((d) => d.stream == 'manual')
+      ..add(doc);
+    trips[idx] = trips[idx].copyWith(
+      manifestJson: ManifestCodec.encode(docs),
+    );
+    await repo.saveEntry(entry.copyWith(loadingSheetTrips: trips));
+  }
+
+  Future<void> _addManual(Entry entry) async {
+    final count = await showDialog<int>(
+      context: context,
+      builder: (context) => const _StocksManualDialog(),
+    );
+    if (count == null || count <= 0 || !mounted) return;
+    await _saveManualDoc(
+      entry,
+      ManifestDoc(stream: 'manual', documentNo: 'MANUAL', target: count),
+    );
+    if (!mounted) return;
+    AppHaptics.medium();
+    _showBanner('MANUAL added — 0/$count', true);
+  }
+
+  Future<void> _removeManual(Entry entry) async {
+    final repo = context.read<EntryRepository>();
+    final trips = [...?entry.loadingSheetTrips];
+    final idx = trips.indexWhere((t) => !t.isManual);
+    if (idx < 0) return;
+    final raw = trips[idx].manifestJson;
+    final docs = [...ManifestCodec.decode(raw)]
+      ..removeWhere((d) => d.stream == 'manual');
+    trips[idx] = trips[idx].copyWith(
+      manifestJson: docs.isEmpty ? null : ManifestCodec.encode(docs),
+      clearManifestJson: docs.isEmpty,
+    );
+    await repo.saveEntry(entry.copyWith(loadingSheetTrips: trips));
+    AppHaptics.medium();
+  }
+
+  Future<void> _commitManualScan(
+    Entry entry,
+    LoadingSheetTrip? trip,
+    SlipTyre tyre,
+    int operatorId,
+  ) async {
+    final manual = _manualDocFrom(entry);
+    if (manual == null) return;
+    if (manual.slips.length >= (manual.target ?? 0)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner(
+        'MANUAL complete — ${manual.slips.length}/${manual.target}',
+        false,
+      );
+      return;
+    }
+    if (manual.slips.any((s) => s.uid == tyre.uid)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Already in MANUAL', false);
+      return;
+    }
+
+    final ScanCommitResult result;
+    try {
+      result = await IbtScanApi.commitScan(
+        uid: tyre.uid!,
+        registration: (trip?.reg ?? '').trim(),
+        personnelId: operatorId,
+        documentNo: null,
+        screen: 'stocks_manual',
+      );
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — try again', false);
+      return;
+    }
+
+    switch (result) {
+      case ScanCommitSuccess():
+      case ScanCommitDuplicate():
+        final updated = ManifestDoc(
+          stream: 'manual',
+          documentNo: 'MANUAL',
+          target: manual.target,
+          slips: [
+            ...manual.slips,
+            tyre.copyWith(loaded: 1),
+          ],
+        );
+        await _saveManualDoc(entry, updated);
+        if (!mounted) return;
+        ScanSounds.success();
+        AppHaptics.success();
+        final count = updated.slips.length;
+        _showBanner(
+          count >= (updated.target ?? 0)
+              ? 'MANUAL COMPLETE — $count/${updated.target}'
+              : 'MANUAL — $count/${updated.target}',
+          true,
+        );
+      case ScanCommitRejected():
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Scan rejected by system', false);
+    }
   }
 
   Future<void> _submitTypedUid() async {
@@ -646,6 +790,12 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       final idx = trips.indexWhere((t) => !t.isManual);
       final trip = idx >= 0 ? trips[idx] : null;
       if (trip == null) {
+        // MANUAL catches free tyres even before an IBT is attached
+        // (Sir Kiddow, 2026-12-10).
+        if (_manualDocFrom(entry) != null) {
+          await _commitManualScan(entry, null, tyre, operatorId);
+          return;
+        }
         ScanSounds.error();
         AppHaptics.error();
         _showBanner('Attach an IBT first', false);
@@ -660,6 +810,12 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       );
 
       if (verdict is ScanRejected) {
+        // A tyre the IBT engine refuses is NOT in any loaded doc — the
+        // MANUAL block accepts it (Sir Kiddow, 2026-12-10).
+        if (_manualDocFrom(entry) != null) {
+          await _commitManualScan(entry, trip, tyre, operatorId);
+          return;
+        }
         ScanSounds.error();
         AppHaptics.error();
         _showBanner(verdict.message, false);
@@ -897,7 +1053,7 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
                       const SizedBox(height: 12),
 
                       // ── Hardened IBT scanner ───────────────────────────
-                      _buildScanSection(context),
+                      _buildScanSection(context, currentEntry),
                       if (_scanBanner != null) ...[
                         const SizedBox(height: 10),
                         _ScanBanner(message: _scanBanner!, ok: _scanBannerOk),
@@ -2375,6 +2531,182 @@ class _ScanBanner extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "HOW MANY TYRES?" — the stocks MANUAL block's target count.
+class _StocksManualDialog extends StatefulWidget {
+  const _StocksManualDialog();
+
+  @override
+  State<_StocksManualDialog> createState() => _StocksManualDialogState();
+}
+
+class _StocksManualDialogState extends State<_StocksManualDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('MANUAL LOAD'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'How many tyres? Scans append blocks until the count is '
+            'reached — tyres already in a loaded doc are NOT accepted here.',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
+            ),
+            textAlign: TextAlign.center,
+            decoration: const InputDecoration(
+              labelText: 'TYRE COUNT',
+              isDense: true,
+            ),
+            onSubmitted: (v) =>
+                Navigator.pop(context, int.tryParse(v.trim()) ?? 0),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            int.tryParse(_controller.text.trim()) ?? 0,
+          ),
+          child: const Text('START'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The MANUAL tally — X/N with the appended tyre blocks.
+class _ManualStatusCard extends StatelessWidget {
+  const _ManualStatusCard({
+    required this.target,
+    required this.count,
+    required this.slips,
+    required this.onRemove,
+  });
+
+  final int target;
+  final int count;
+  final List<SlipTyre> slips;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = count >= target;
+    final color = done
+        ? AppColors.successStrong(context)
+        : AppColors.warningStrong(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.bolt_rounded, size: 16, color: color),
+              const SizedBox(width: 6),
+              const Text(
+                'MANUAL',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$count/$target',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                  color: color,
+                ),
+              ),
+              IconButton(
+                onPressed: onRemove,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Remove MANUAL',
+              ),
+            ],
+          ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: target > 0 ? count / target : 0,
+              minHeight: 5,
+              backgroundColor: AppColors.dynamicSurfaceSunk(context),
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final s in slips)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.check_circle_rounded,
+                    size: 15,
+                    color: AppColors.successStrong(context),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      [
+                        if (s.size != null && s.size!.isNotEmpty) s.size!,
+                        if (s.slipNumber != null) '${s.slipNumber}',
+                        s.displayLabel,
+                      ].where((t) => t.isNotEmpty).join(' · '),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        fontFamily: 'monospace',
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

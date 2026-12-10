@@ -94,15 +94,25 @@ class CountryTruckSheet {
     this.despatchedBy = '',
     this.receivedBy = '',
     List<CountryLoadRow> rows = const [],
+    this.manualTarget,
+    List<SlipTyre> manualSlips = const [],
     this.updatedAt,
-  }) : rows = List<CountryLoadRow>.of(rows);
+  }) : rows = List<CountryLoadRow>.of(rows),
+       manualSlips = List<SlipTyre>.of(manualSlips);
 
   final String reg;
   String driver;
   String despatchedBy;
   String receivedBy;
   final List<CountryLoadRow> rows;
+
+  /// MANUAL free-scan block (Sir Kiddow, 2026-12-10): the target count
+  /// and the appended tyre info.
+  int? manualTarget;
+  final List<SlipTyre> manualSlips;
   int? updatedAt;
+
+  bool get hasManual => manualTarget != null && manualTarget! > 0;
 
   int get totalTyres => rows.fold(0, (s, r) => s + r.totalTyres);
   int get loadedTyres => rows.fold(0, (s, r) => s + r.loadedTyres);
@@ -110,9 +120,10 @@ class CountryTruckSheet {
   /// Tyres still left on this truck (Sir Kiddow, 2026-12-09).
   int get remainingTyres => totalTyres - loadedTyres;
 
-  /// Customers fully loaded vs total.
-  int get completedCustomers => rows.where((r) => r.isComplete).length;
-  int get customerCount => rows.length;
+  /// INVs fully loaded vs total — per-INV rows (Sir Kiddow, 2026-12-10:
+  /// numbering is INV-based, no customer grouping).
+  int get invoicesDone => rows.where((r) => r.isComplete).length;
+  int get invoicesTotal => rows.length;
 
   /// The next row to load — the first incomplete row in scan order.
   CountryLoadRow? get nextUp {
@@ -128,6 +139,8 @@ class CountryTruckSheet {
     'despatchedBy': despatchedBy,
     'receivedBy': receivedBy,
     'updatedAt': updatedAt,
+    'manualTarget': manualTarget,
+    'manualSlips': [for (final s in manualSlips) s.toJson()],
     'rows': [for (final r in rows) r.toJson()],
   };
 
@@ -138,6 +151,11 @@ class CountryTruckSheet {
         despatchedBy: m['despatchedBy'] as String? ?? '',
         receivedBy: m['receivedBy'] as String? ?? '',
         updatedAt: (m['updatedAt'] as num?)?.toInt(),
+        manualTarget: (m['manualTarget'] as num?)?.toInt(),
+        manualSlips: [
+          for (final s in (m['manualSlips'] as List? ?? const []))
+            if (s is Map<String, dynamic>) SlipTyre.fromJson(s),
+        ],
         rows: [
           for (final r in (m['rows'] as List? ?? const []))
             if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
@@ -147,29 +165,31 @@ class CountryTruckSheet {
 
 /// An INV fetched during the PLAN phase, not yet dedicated to a REG.
 class PlannedInvoice {
-  PlannedInvoice({required this.invoice, this.assignedReg});
+  PlannedInvoice({required this.invoice, this.assignedReg, this.markNumber});
 
   final CountryInvoice invoice;
   String? assignedReg;
+
+  /// The per-INV chalk number — assigned on the STAGING screen, before
+  /// the truck (Sir Kiddow, 2026-12-10).
+  String? markNumber;
 }
 
-/// Pure aggregation: INVs → customer rows. Deterministic and testable.
+/// Pure aggregation: INVs → rows. PER-INV (Sir Kiddow, 2026-12-10):
+/// every invoice is its own row — no customer grouping. Deterministic
+/// and testable.
 class CountryLoadAggregator {
   CountryLoadAggregator._();
 
   static List<CountryLoadRow> aggregate(List<CountryInvoice> invoices) {
-    final byCustomer = <String, CountryLoadRow>{};
+    final rows = <CountryLoadRow>[];
     for (final inv in invoices) {
-      final name = (inv.customerName ?? '').trim();
-      if (name.isEmpty) continue;
-      final row = byCustomer.putIfAbsent(
-        name,
-        () => CountryLoadRow(customerName: name),
-      );
+      final row = CountryLoadRow(customerName: (inv.customerName ?? '').trim());
       row.invoices.add(inv);
+      rows.add(row);
     }
-    final rows = byCustomer.values.toList()
-      ..sort((a, b) => a.customerName.compareTo(b.customerName));
+    // Default order: biggest quantity first.
+    rows.sort((a, b) => b.totalTyres.compareTo(a.totalTyres));
     return rows;
   }
 

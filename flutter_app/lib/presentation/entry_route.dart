@@ -10,12 +10,22 @@ import 'screens/country_truck_screen.dart';
 /// Smart entry detection: STOCKS (IBT) entries get their dedicated screen,
 /// SCRAPS entries get the scrap run-out screen, everything else uses the
 /// standard entry detail flow.
+///
+/// A truck carrying an IBT ALONGSIDE INV/DIBT docs is still a truck
+/// (Sir Kiddow, 2026-12-10: staging an IBT with other documents made the
+/// entry flip to stocks and lose the docs).
 bool isStocksEntry(Entry entry) {
   final title = entry.title.trim().toUpperCase();
   if (title.startsWith('STOCKS')) return true;
   if (entry.tags.any((t) => t.toLowerCase() == 'stocks')) return true;
-  final hasIbt =
-      entry.loadingSheetTrips?.any((t) => t.hasIbtDocuments) ?? false;
+  // Truck markers win: a truck-tagged entry or one carrying INV/DIBT
+  // manifest docs or a country sheet is NOT a stocks entry, even with
+  // IBT documents riding along.
+  if (entry.tags.any((t) => t.toLowerCase() == 'truck')) return false;
+  final trips = entry.loadingSheetTrips ?? const [];
+  if (trips.any((t) => (t.manifestJson ?? '').isNotEmpty)) return false;
+  if (trips.any((t) => t.countrySheetJson != null)) return false;
+  final hasIbt = trips.any((t) => t.hasIbtDocuments);
   return hasIbt;
 }
 

@@ -1,11 +1,14 @@
 import 'package:dispatch_diary/core/utils/scan_sounds.dart';
 import 'package:dispatch_diary/core/utils/formatters.dart';
+import 'package:dispatch_diary/data/models/entry.dart';
+import 'package:dispatch_diary/data/models/loading_sheet_trip.dart';
 import 'package:dispatch_diary/data/repositories/entry_repository.dart';
 import 'package:dispatch_diary/data/services/database_service.dart';
 import 'package:dispatch_diary/data/models/ibt_manifest.dart';
 import 'package:dispatch_diary/dispatch/domain/document_number.dart';
 import 'package:dispatch_diary/dispatch/models/slip_tyre.dart';
 import 'package:dispatch_diary/presentation/screens/truck_screen.dart';
+import 'package:dispatch_diary/presentation/entry_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -82,6 +85,87 @@ void main() {
     await tester.pump();
   }
 
+  test('an IBT riding with INV docs is NOT a stocks entry (Sir Kiddow 2026-12-10)',
+      () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final mixed = Entry(
+      id: 'mixed',
+      title: 'TRUCK',
+      tags: const ['truck'],
+      notes: const [],
+      attachments: const [],
+      loadingSheetTrips: [
+        LoadingSheetTrip(
+          id: 't1',
+          reg: 'HW72JS',
+          driverName: '',
+          tripId: 'TRUCK',
+          quantityLoaded: 1,
+          createdAt: now,
+          ibtDocuments: const [
+            IbtDocument(documentNo: 'IBT122773', total: 10, lineItems: []),
+          ],
+          manifestJson: '[{"stream":"inv","documentNo":"INV2392908",'
+              '"customer":"EPS","slips":[]}]',
+        ),
+      ],
+      createdAt: now,
+      updatedAt: now,
+      dayKey: '2026-12-10',
+      monthKey: '2026-12',
+      yearKey: '2026',
+    );
+    expect(isStocksEntry(mixed), isFalse);
+    expect(isStandaloneTripEntry(mixed), isTrue);
+
+    final pureStocks = Entry(
+      id: 'stocks',
+      title: 'STOCKS 1',
+      tags: const ['stocks'],
+      notes: const [],
+      attachments: const [],
+      loadingSheetTrips: [
+        LoadingSheetTrip(
+          id: 't2',
+          reg: 'MN05XNGP',
+          driverName: '',
+          tripId: 'STOCKS 1',
+          quantityLoaded: 0,
+          createdAt: now,
+          ibtDocuments: const [
+            IbtDocument(documentNo: 'IBT122773', total: 10, lineItems: []),
+          ],
+        ),
+      ],
+      createdAt: now,
+      updatedAt: now,
+      dayKey: '2026-12-10',
+      monthKey: '2026-12',
+      yearKey: '2026',
+    );
+    expect(isStocksEntry(pureStocks), isTrue);
+  });
+
+  testWidgets('MANUAL block: count dialog creates a 0/N section',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester);
+      await tester.tap(find.text('MANUAL'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.text('MANUAL LOAD'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '5');
+      await tester.tap(find.text('START'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      // The manual document section exists with its target count.
+      expect(find.text('MANUAL'), findsWidgets);
+      expect(find.text('0/5'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('renders the truck screen skeleton (invoice scope, no cash)',
       (tester) async {
     await tester.runAsync(() async {
@@ -116,9 +200,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       await tester.pump();
 
-      expect(find.text('96962259'), findsOneWidget);
+      expect(find.text('96962259'), findsWidgets); // headline + sub-line
       expect(find.text('2608E105'), findsOneWidget);
-      expect(find.text('GOOD YEAR · M90L'), findsOneWidget);
+      expect(find.text('96962259 · GOOD YEAR · M90L'), findsOneWidget);
       // Reject tyre carries the D badge.
       expect(find.text('D'), findsOneWidget);
       expect(find.text('REMOVE DOCUMENT'), findsWidgets);

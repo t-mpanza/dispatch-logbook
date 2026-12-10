@@ -13,6 +13,7 @@ import '../../data/repositories/entry_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/services/database_service.dart';
 import '../../data/services/pdf_export_service.dart';
+import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/country_loads.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
@@ -369,6 +370,12 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     if (sheet == null) return;
     final slip = CountryLoadAggregator.slipForUid(sheet.rows, uid);
     if (slip == null) {
+      // MANUAL (Sir Kiddow, 2026-12-10): a tyre NOT in any loaded INV
+      // is accepted by the manual block until the count fills.
+      if (sheet.hasManual) {
+        await _commitManual(uid);
+        return;
+      }
       ScanSounds.error();
       AppHaptics.error();
       _showBanner('Not on this truck', false);
@@ -464,6 +471,291 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     }
   }
 
+  /// MANUAL scan in the country truck — the tyre is NOT in any loaded
+  /// INV. Fetch its info and append; commit WITHOUT document_no
+  /// (nullable on the live input — introspected 2026-12-10).
+  Future<void> _commitManual(String uid) async {
+    final sheet = _sheet;
+    if (sheet == null) return;
+    if (sheet.manualSlips.length >= (sheet.manualTarget ?? 0)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner(
+        'MANUAL complete — ${sheet.manualSlips.length}/${sheet.manualTarget}',
+        false,
+      );
+      return;
+    }
+    if (sheet.manualSlips.any((s) => s.uid == uid)) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Already in MANUAL', false);
+      return;
+    }
+
+    SlipTyre? tyre;
+    try {
+      tyre = await DispatchApi.fetchTyreByUid(uid);
+    } catch (_) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — try again', false);
+      return;
+    }
+    if (tyre == null || tyre.uid == null) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Tyre Not Found', false);
+      return;
+    }
+
+    final operatorId = await _resolveOperator();
+    if (operatorId == null) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner(_operatorBanner, false);
+      return;
+    }
+
+    final ScanCommitResult result;
+    try {
+      result = await IbtScanApi.commitScan(
+        uid: uid,
+        registration: sheet.reg,
+        personnelId: operatorId,
+        documentNo: null,
+        screen: 'country_manual',
+      );
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — try again', false);
+      return;
+    }
+
+    switch (result) {
+      case ScanCommitSuccess():
+      case ScanCommitDuplicate():
+        setState(() {
+          sheet.manualSlips.add(
+            tyre!.copyWith(loaded: 1, previousReg: sheet.reg),
+          );
+        });
+        ScanSounds.success();
+        AppHaptics.success();
+        final count = sheet.manualSlips.length;
+        _showBanner(
+          count >= (sheet.manualTarget ?? 0)
+              ? 'MANUAL COMPLETE — $count/${sheet.manualTarget}'
+              : 'MANUAL — $count/${sheet.manualTarget}',
+          true,
+        );
+        _touch();
+      case ScanCommitRejected():
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Scan rejected by system', false);
+    }
+  }
+
+  // ── MANUAL (free scan — Sir Kiddow, 2026-12-10) ───────────────────────
+
+  Future<void> _addManual() async {
+    final count = await showDialog<int>(
+      context: context,
+      builder: (context) => const _CountryManualDialog(),
+    );
+    final sheet = _sheet;
+    if (count == null || count <= 0 || sheet == null || !mounted) return;
+    setState(() {
+      sheet.manualTarget = count;
+      sheet.manualSlips.clear();
+    });
+    AppHaptics.medium();
+    _showBanner('MANUAL added — 0/$count', true);
+    _touch();
+  }
+
+  Widget _buildManualSection(BuildContext context, CountryTruckSheet sheet) {
+    final count = sheet.manualSlips.length;
+    final target = sheet.manualTarget ?? 0;
+    final done = count >= target;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.dynamicSurfaceRaised(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: done
+              ? AppColors.successStrong(context)
+              : AppColors.warningStrong(context).withValues(alpha: 0.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.bolt_rounded,
+                size: 16,
+                color: done
+                    ? AppColors.successStrong(context)
+                    : AppColors.warningStrong(context),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'MANUAL',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$count/$target',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                  color: done
+                      ? AppColors.successStrong(context)
+                      : AppColors.warningStrong(context),
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  setState(() {
+                    sheet.manualTarget = null;
+                    sheet.manualSlips.clear();
+                  });
+                  AppHaptics.medium();
+                  _touch();
+                },
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Remove MANUAL',
+              ),
+            ],
+          ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: target > 0 ? count / target : 0,
+              minHeight: 5,
+              backgroundColor: AppColors.dynamicSurfaceSunk(context),
+              color: done
+                  ? AppColors.successStrong(context)
+                  : AppColors.warningStrong(context),
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final s in sheet.manualSlips)
+            InkWell(
+              onTap: () => _promptUnloadManual(s),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle_rounded,
+                      size: 16,
+                      color: AppColors.successStrong(context),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        [
+                          if (s.size != null && s.size!.isNotEmpty) s.size!,
+                          if (s.slipNumber != null) '${s.slipNumber}',
+                          s.displayLabel,
+                        ].where((t) => t.isNotEmpty).join(' · '),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          fontFamily: 'monospace',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _promptUnloadManual(SlipTyre slip) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('OFFLOAD MANUAL TYRE?'),
+        content: Text(
+          '${slip.slipNumber ?? slip.uid} leaves the MANUAL block.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('KEEP'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              'OFFLOAD',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                color: AppColors.warningStrong(context),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final operatorId = await _resolveOperator();
+    if (operatorId == null) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner(_operatorBanner, false);
+      return;
+    }
+    try {
+      final result = await IbtScanApi.commitScan(
+        uid: slip.uid!,
+        registration: _sheet?.reg ?? '',
+        personnelId: operatorId,
+        documentNo: null,
+        loaded: 0,
+        screen: 'country_manual',
+      );
+      if (result is! ScanCommitSuccess) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Offload failed — try again', false);
+        return;
+      }
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Offload failed — connection', false);
+      return;
+    }
+    setState(() => _sheet?.manualSlips.removeWhere((s) => s.uid == slip.uid));
+    ScanSounds.success();
+    AppHaptics.success();
+    _showBanner('OFFLOADED — ${slip.slipNumber ?? slip.uid}', true);
+    _touch();
+  }
+
   Future<bool> _offerSwitch(CountryLoadRow row) async {
     ScanSounds.error();
     AppHaptics.error();
@@ -502,11 +794,15 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
           previousReg: _sheet?.reg ?? '',
         );
         if (row.isComplete) {
-          // Customer finished — announce and auto-advance to the next
-          // row in scan order (top to bottom).
+          // INV finished — announce and auto-advance to the next INV
+          // block in scan order (Sir Kiddow, 2026-12-10).
           ScanSounds.success();
           AppHaptics.success();
-          _showBanner('${row.customerName} FULLY LOADED', true);
+          final invNo = row.invoices.map((i) => i.documentNo).join(' · ');
+          _showBanner(
+            'INV done — ${row.markNumber ?? ''} $invNo',
+            true,
+          );
           _ensureActive();
         }
         return;
@@ -601,7 +897,8 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
 
   /// Smart suggestions as you type — the first matching slips from the
   /// CURRENT customer being loaded come first, then the rest of the
-  /// truck (Sir Kiddow, 2026-12-08: never type a whole slip number).
+  /// truck (Sir Kiddow, 2026-12-08). UNSCANNED tyres rank first within
+  /// each group (2026-12-10).
   List<SlipTyre> _slipSuggestions(String query) {
     final q = query.trim();
     if (q.isEmpty) return const [];
@@ -617,8 +914,13 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
         }
       }
     }
-    int rank(SlipTyre s) =>
-        (s.slipNumber?.toString().startsWith(q) ?? false) ? 0 : 1;
+    int rank(SlipTyre s) {
+      var r = 0;
+      if (s.isLoaded) r += 10; // scanned sink below unscanned
+      if (s.slipNumber?.toString().startsWith(q) ?? false) return r;
+      return r + 1;
+    }
+
     active.sort((a, b) => rank(a).compareTo(rank(b)));
     rest.sort((a, b) => rank(a).compareTo(rank(b)));
     return [...active, ...rest].take(6).toList();
@@ -725,6 +1027,13 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       for (final item in (m['invoices'] as List? ?? const []))
         if (item is Map<String, dynamic>) item,
     ];
+    // Dedupe by document number — a returned INV must never linger twice
+    // (Sir Kiddow, 2026-12-10).
+    list.removeWhere((item) {
+      final inv = item['invoice'];
+      return inv is Map<String, dynamic> &&
+          inv['documentNo'] == invoice.documentNo;
+    });
     list.insert(0, {'invoice': invoice.toJson(), 'assignedReg': null});
     await DatabaseService.saveCountryPlanData(
       dayKey,
@@ -781,6 +1090,10 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
             ? 'COUNTRY TRUCK'
             : 'COUNTRY · ${sheet.reg}'),
         actions: [
+          TextButton(
+            onPressed: _addManual,
+            child: const Text('MANUAL'),
+          ),
           if (sheet != null && sheet.rows.isNotEmpty)
             TextButton.icon(
               onPressed: _openPrintDialog,
@@ -830,6 +1143,8 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                           children: [
                             _buildHeader(context, sheet, loaded, total),
                             _buildNowLoading(context, active, allDone),
+                            if (sheet.hasManual)
+                              _buildManualSection(context, sheet),
                             Expanded(
                               child: sheet.rows.isEmpty
                                   ? Center(
@@ -1895,6 +2210,72 @@ class _CountryPrintSheetState extends State<_CountryPrintSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// "HOW MANY TYRES?" — the country MANUAL block's target count.
+class _CountryManualDialog extends StatefulWidget {
+  const _CountryManualDialog();
+
+  @override
+  State<_CountryManualDialog> createState() => _CountryManualDialogState();
+}
+
+class _CountryManualDialogState extends State<_CountryManualDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('MANUAL LOAD'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'How many tyres? Scans append blocks until the count is '
+            'reached — tyres already in a loaded INV are NOT accepted here.',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
+            ),
+            textAlign: TextAlign.center,
+            decoration: const InputDecoration(
+              labelText: 'TYRE COUNT',
+              isDense: true,
+            ),
+            onSubmitted: (v) =>
+                Navigator.pop(context, int.tryParse(v.trim()) ?? 0),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            int.tryParse(_controller.text.trim()) ?? 0,
+          ),
+          child: const Text('START'),
+        ),
+      ],
     );
   }
 }

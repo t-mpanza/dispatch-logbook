@@ -64,6 +64,7 @@ class StagedDoc {
     this.customer,
     this.slips = const [],
     this.lines = const [],
+    this.target,
   });
 
   final DocumentStream stream;
@@ -72,12 +73,20 @@ class StagedDoc {
   List<SlipTyre> slips;
   List<IbtLineItem> lines;
 
+  /// MANUAL target — "ask for the amount of tyres, then populate until
+  /// the number" (Sir Kiddow, 2026-12-10).
+  final int? target;
+
   bool get isIbt => stream == DocumentStream.ibt;
+  bool get isManual => stream == DocumentStream.manual;
   int get loaded => isIbt
       ? lines.fold(0, (s, l) => s + l.loadedQuantity)
       : slips.where((s) => s.isLoaded).length;
-  int get total =>
-      isIbt ? lines.fold(0, (s, l) => s + l.targetTotal) : slips.length;
+  int get total => isIbt
+      ? lines.fold(0, (s, l) => s + l.targetTotal)
+      : isManual
+          ? (target ?? slips.length)
+          : slips.length;
 }
 
 class _TruckScreenState extends State<TruckScreen>
@@ -190,6 +199,7 @@ class _TruckScreenState extends State<TruckScreen>
           documentNo: doc.documentNo,
           customer: doc.customer,
           slips: doc.slips,
+          target: doc.target,
         ));
       }
       if (skipped.isNotEmpty) {
@@ -262,6 +272,7 @@ class _TruckScreenState extends State<TruckScreen>
             'stream': d.stream.name,
             'documentNo': d.documentNo,
             'customer': d.customer,
+            if (d.target != null) 'target': d.target,
             'slips': d.slips.map((sl) => sl.toJson()).toList(),
           },
       ]);
@@ -362,6 +373,28 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   // ── Staging ───────────────────────────────────────────────────────────
+
+  /// MANUAL — the free-scan document (Sir Kiddow, 2026-12-10): asks for
+  /// the tyre count, then accepts anything NOT already in a loaded
+  /// document, appending a block per scan until the count fills.
+  Future<void> _addManual() async {
+    final count = await showDialog<int>(
+      context: context,
+      builder: (context) => const _ManualCountDialog(),
+    );
+    if (count == null || count <= 0 || !mounted) return;
+    setState(() {
+      _docs.removeWhere((d) => d.isManual); // one manual block at a time
+      _docs.add(StagedDoc(
+        stream: DocumentStream.manual,
+        documentNo: 'MANUAL',
+        target: count,
+      ));
+    });
+    AppHaptics.medium();
+    _showBanner('MANUAL added — 0/$count', true);
+    unawaited(_persist());
+  }
 
   Future<void> _stageAll() async {
     final specs = <(DocumentStream, String)>[];
@@ -681,9 +714,79 @@ class _TruckScreenState extends State<TruckScreen>
       }
     }
 
+    // MANUAL (Sir Kiddow, 2026-12-10): tyres NOT in any loaded document
+    // are accepted by the manual block — append the tyre's info and
+    // populate until the count.
+    final manual = _docs.where((d) => d.isManual).firstOrNull;
+    if (manual != null) {
+      if (manual.slips.length >= (manual.target ?? 0)) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('MANUAL complete — ${manual.slips.length}/${manual.target}',
+            false);
+        return;
+      }
+      await _commitManual(tyre, manual, operatorId);
+      return;
+    }
+
     ScanSounds.error();
     AppHaptics.error();
     _showBanner('Not on this truck', false);
+  }
+
+  /// Commit a MANUAL scan — document_no is SKIPPED (nullable on the live
+  /// input, introspected 2026-12-10). The backend records the tyre like
+  /// every other scan.
+  Future<void> _commitManual(
+    SlipTyre tyre,
+    StagedDoc manual,
+    int operatorId,
+  ) async {
+    final uid = tyre.uid!;
+    final ScanCommitResult result;
+    try {
+      result = await IbtScanApi.commitScan(
+        uid: uid,
+        registration: _reg,
+        personnelId: operatorId,
+        documentNo: null,
+        screen: 'truck_manual',
+      );
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — try again', false);
+      return;
+    }
+    final count = manual.slips.length + 1;
+    switch (result) {
+      case ScanCommitSuccess():
+      case ScanCommitDuplicate():
+        if (manual.slips.any((s) => s.uid == uid)) {
+          ScanSounds.error();
+          AppHaptics.error();
+          _showBanner('Already in MANUAL', false);
+          return;
+        }
+        setState(() {
+          _sessionUids.add(uid);
+          manual.slips.add(tyre.copyWith(loaded: 1, previousReg: _reg));
+        });
+        ScanSounds.success();
+        AppHaptics.success();
+        _showBanner(
+          count >= (manual.target ?? 0)
+              ? 'MANUAL COMPLETE — $count/${manual.target}'
+              : 'MANUAL — $count/${manual.target}',
+          true,
+        );
+        unawaited(_persist());
+      case ScanCommitRejected():
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Scan rejected by system', false);
+    }
   }
 
   Future<void> _commitLoad(
@@ -822,7 +925,9 @@ class _TruckScreenState extends State<TruckScreen>
         uid: tyre.uid!,
         registration: _reg,
         personnelId: operatorId,
-        documentNo: doc.documentNo,
+        // MANUAL tyres commit without a document number (nullable on
+        // the live input — introspected 2026-12-10).
+        documentNo: doc.isManual ? null : doc.documentNo,
         loaded: 0,
         screen: 'truck_screen',
       );
@@ -851,7 +956,13 @@ class _TruckScreenState extends State<TruckScreen>
         }
         for (final s in d.slips) {
           if (s.uid == tyre.uid) {
-            d.slips[d.slips.indexOf(s)] = s.copyWith(loaded: 0);
+            if (d.isManual) {
+              // MANUAL: an offloaded tyre leaves the block entirely —
+              // the count goes back down (Sir Kiddow, 2026-12-10).
+              d.slips.removeWhere((x) => x.uid == tyre.uid);
+            } else {
+              d.slips[d.slips.indexOf(s)] = s.copyWith(loaded: 0);
+            }
           }
         }
       }
@@ -1105,6 +1216,13 @@ class _TruckScreenState extends State<TruckScreen>
                           for (final r in _results) _resultChip(context, r),
                         ],
                       ),
+              ),
+              // MANUAL — the free-scan document (Sir Kiddow, 2026-12-10):
+              // asks for the tyre count, then accepts anything not already
+              // in a loaded document.
+              TextButton(
+                onPressed: _resolving ? null : _addManual,
+                child: const Text('MANUAL'),
               ),
               TextButton(
                 onPressed: _resolving ? null : _stageAll,
@@ -1444,22 +1562,22 @@ class _TruckScreenState extends State<TruckScreen>
   /// Slip-number autocomplete: while typing in the manual entry field,
   /// suggest matching slips from THIS truck's documents (prefix on slip
   /// number, then serial) — no more typing the full number (Sir Kiddow,
-  /// 2026-12-07).
+  /// 2026-12-07). UNSCANNED tyres rank first (2026-12-10).
   List<SlipTyre> _slipSuggestions() {
     final q = _slipController.text.trim();
     if (q.isEmpty) return const [];
-    final out = <SlipTyre>[];
+    final unscanned = <SlipTyre>[];
+    final scanned = <SlipTyre>[];
     for (final doc in _docs.where((d) => !d.isIbt)) {
       for (final sl in doc.slips) {
         final slip = sl.slipNumber?.toString() ?? '';
         if (slip.startsWith(q) ||
             (sl.serial ?? '').toUpperCase().startsWith(q.toUpperCase())) {
-          out.add(sl);
-          if (out.length >= 5) return out;
+          (sl.isLoaded ? scanned : unscanned).add(sl);
         }
       }
     }
-    return out;
+    return [...unscanned, ...scanned].take(5).toList();
   }
 
   Future<void> _submitManualSlip() async {
@@ -1592,19 +1710,31 @@ class _TruckScreenState extends State<TruckScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(doc.documentNo,
-                            style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.dynamicTextPrimary(context))),
+                        // CUSTOMER NAME is the headline — the biggest
+                        // reference on every document (Sir Kiddow,
+                        // 2026-12-10); the doc number is the sub-line.
+                        Text(
+                          doc.customer != null && doc.customer!.isNotEmpty
+                              ? doc.customer!
+                              : doc.documentNo,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.dynamicTextPrimary(context)),
+                        ),
                         if (doc.customer != null && doc.customer!.isNotEmpty)
-                          Text(doc.customer!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.dynamicTextMuted(context))),
+                          Text(
+                            doc.documentNo,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'monospace',
+                                color: AppColors.dynamicTextMuted(context)),
+                          ),
                       ],
                     ),
                   ),
@@ -1726,14 +1856,17 @@ class _TruckScreenState extends State<TruckScreen>
             (s.size ?? '').toLowerCase().contains(filter))
           s,
     ];
-    // Smarter search: exact slip-number matches come first, then
+    // Smarter search: UNSCANNED tyres first (you're hunting the next one
+    // to scan — Sir Kiddow, 2026-12-10), then exact slip matches, then
     // prefix matches, then the rest.
     final slips = [...matching]..sort((a, b) {
       int rank(SlipTyre t) {
         final slip = t.slipNumber.toString();
-        if (slip == filter) return 0;
-        if (slip.startsWith(filter)) return 1;
-        return 2;
+        var r = 0;
+        if (t.isLoaded) r += 10; // scanned tyres sink to the bottom
+        if (slip == filter) return r;
+        if (slip.startsWith(filter)) return r + 1;
+        return r + 2;
       }
       return rank(a).compareTo(rank(b));
     });
@@ -1815,14 +1948,17 @@ class _TruckScreenState extends State<TruckScreen>
               children: [
                 Expanded(
                   child: Text(
-                    '${tyre.slipNumber ?? tyre.serial ?? '?'}',
+                    // SIZE first — the yard's primary identifier
+                    // (Sir Kiddow, 2026-12-10).
+                    tyre.size != null && tyre.size!.isNotEmpty
+                        ? tyre.size!
+                        : (tyre.slipNumber ?? tyre.serial ?? '?').toString(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w900,
-                        letterSpacing: 1,
-                        fontFamily: 'monospace',
+                        letterSpacing: 0.4,
                         color: loaded
                             ? AppColors.successStrong(context)
                             : AppColors.dynamicTextPrimary(context)),
@@ -1847,6 +1983,7 @@ class _TruckScreenState extends State<TruckScreen>
             const SizedBox(height: 4),
             Text(
               [
+                if (tyre.slipNumber != null) '${tyre.slipNumber}',
                 if (tyre.make != null && tyre.make!.isNotEmpty) tyre.make!,
                 if (tyre.pattern != null && tyre.pattern!.isNotEmpty)
                   tyre.pattern!,
@@ -2060,4 +2197,70 @@ class _StageResult {
   final bool notFound;
   final bool duplicate;
   final String? customer;
+}
+
+/// "HOW MANY TYRES?" — the MANUAL block's target count.
+class _ManualCountDialog extends StatefulWidget {
+  const _ManualCountDialog();
+
+  @override
+  State<_ManualCountDialog> createState() => _ManualCountDialogState();
+}
+
+class _ManualCountDialogState extends State<_ManualCountDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('MANUAL LOAD'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'How many tyres? Scans append blocks until the count is '
+            'reached — tyres already in a document are NOT accepted here.',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
+            ),
+            textAlign: TextAlign.center,
+            decoration: const InputDecoration(
+              labelText: 'TYRE COUNT',
+              isDense: true,
+            ),
+            onSubmitted: (v) =>
+                Navigator.pop(context, int.tryParse(v.trim()) ?? 0),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            int.tryParse(_controller.text.trim()) ?? 0,
+          ),
+          child: const Text('START'),
+        ),
+      ],
+    );
+  }
 }

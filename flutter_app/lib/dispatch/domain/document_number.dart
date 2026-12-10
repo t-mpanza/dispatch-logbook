@@ -4,7 +4,8 @@ enum DocumentStream {
   dibt('DIBT', 'DIBT'),
   ibt('IBT', 'IBT'),
   amsInv('AMS', 'AMS'),
-  rejects('REJ', 'Rejects');
+  rejects('REJ', 'Rejects'),
+  manual('MAN', 'Manual');
 
   const DocumentStream(this.code, this.label);
 

@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// INVs; the mark number is a pure identifier, never the order.
 void main() {
   group('CountryLoadAggregator', () {
-    test('merges one customer across multiple INVs', () {
+    test('one row per INV — no customer grouping (per-INV numbering)', () {
       final rows = CountryLoadAggregator.aggregate([
         CountryInvoice(
           documentNo: 'INV2392908',
@@ -35,17 +35,22 @@ void main() {
         ),
       ]);
 
-      expect(rows.length, 2);
-      final eps = rows.firstWhere(
-        (r) => r.customerName == 'EPS COURIERS SERVICES',
+      // Same customer across two INVs = TWO separate rows.
+      expect(rows.length, 3);
+      // Biggest quantity first (default scan order).
+      expect(
+        [for (final r in rows) r.totalTyres],
+        [3, 2, 1],
       );
-      expect(eps.invoices.length, 2);
-      expect(eps.totalTyres, 5);
-      expect(eps.loadedTyres, 2);
-      expect(eps.isComplete, isFalse);
+      final epsBig = rows[0];
+      expect(epsBig.customerName, 'EPS COURIERS SERVICES');
+      expect(epsBig.invoices.length, 1);
+      expect(epsBig.invoices.single.documentNo, 'INV2392908');
+      expect(epsBig.loadedTyres, 2);
+      expect(epsBig.isComplete, isFalse);
     });
 
-    test('invoices without a customer are skipped', () {
+    test('invoices without a customer still get their own row', () {
       final rows = CountryLoadAggregator.aggregate([
         CountryInvoice(documentNo: 'INV1', customerName: '   '),
         CountryInvoice(
@@ -55,8 +60,7 @@ void main() {
           slips: [SlipTyre(uid: 'A1', slipNumber: 1)],
         ),
       ]);
-      expect(rows.length, 1);
-      expect(rows.single.customerName, 'CUSTOMER A');
+      expect(rows.length, 2);
     });
 
     test('rowForUid maps a scanned tyre to its customer', () {
@@ -158,10 +162,9 @@ void main() {
       expect(restored.remainingTyres, 1);
       expect(restored.rows.single.remainingTyres, 1);
       expect(restored.rows.single.invoices.single.remainingCount, 1);
-      expect(restored.completedCustomers, 0);
-      expect(restored.customerCount, 1);
+      expect(restored.invoicesDone, 0);
+      expect(restored.invoicesTotal, 1);
     });
-
     test('nextUp follows scan order — first incomplete row, top to bottom',
         () {
       final sheet = CountryTruckSheet(
