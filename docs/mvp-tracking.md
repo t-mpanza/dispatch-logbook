@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-034 · 2026-12-10 · main agent · unification phases 2-4: every screen on the kit tokens
+- Did (Sir Kiddow: "proceed all of the phases till the last one all the way to a release"): PHASE 2 — truck screen tyre blocks now render through the shared TyreBlock (D scrap badge as trailing), radii tokenized across truck/trucks/day/today. PHASE 3 — stocks + scraps tokenized (stocks already on AppCard). PHASE 4 — entry detail, loading sheet, history, settings, new-entry tokenized. Every visible string preserved — zero test churn; all 284 tests green after each phase. The radius/padding scale (AppSpacing) is now the single source across all 16 screens.
+- Evidence: 284 default tests green locally; analyze clean; nightly CI verified.
+- Next: merge nightly → main, tag the release (v4.3.0), verify CI + release page.
+
 ### S-033 · 2026-12-10 · main agent · nightly — unification phase 1: kit v1 + country restyle
 - Did (the researched plan, executed per Sir Kiddow's strategy — NIGHTLY LINE ONLY, no tag, no release): (1) KIT v1: AppSpacing token scale (4-pt rhythm, one radius/padding source); BannerStrip, ProgressPill (fraction + N LEFT), CountBadge added to ui_kit; TyreBlock — THE one tyre display (size-first headline, slip · make · pattern, serial chip, loaded marker) consumed by the country truck's expanded list + MANUAL block. (2) COUNTRY RESTYLE: home stats strip → header row + full-width ProgressPill (fixes an inline overflow at phone width), truck cards → ProgressPill with LEFT, radii tokenized across both country screens, banners → BannerStrip. All visible strings preserved — every existing test stayed green (284 total). (3) Component tests: ui_kit_components_test.dart — pill/banner/badge/tyre-block contracts, phone-width overflow, light-mode render. Design defaults taken (he said proceed): glass/dark aesthetic kept, single accent, compact density.
 - Evidence: 284 default tests green locally; analyze clean. Nightly CI build verified after push.

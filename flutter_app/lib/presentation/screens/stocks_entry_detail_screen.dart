@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -336,7 +337,7 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
                 height: 46,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: AppSpacing.radiusCard,
                 ),
                 child: Icon(Icons.nfc_rounded, color: color, size: 24),
               ),
@@ -1571,7 +1572,7 @@ class _HeroCard extends StatelessWidget {
                 height: 40,
                 decoration: BoxDecoration(
                   color: AppColors.presetStocks.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: AppSpacing.radiusInner,
                 ),
                 child: const Icon(
                   Icons.local_shipping_rounded,
@@ -1657,7 +1658,7 @@ class _HeroCard extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: statusColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: AppSpacing.radiusCard,
                   border: Border.all(color: statusColor.withValues(alpha: 0.5)),
                 ),
                 child: Row(
@@ -1693,7 +1694,7 @@ class _HeroCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           ClipRRect(
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: AppSpacing.radiusPill,
             child: LinearProgressIndicator(
               value: totalPct,
               minHeight: 10,
@@ -1890,7 +1891,7 @@ class _LineCard extends StatelessWidget {
                             color: AppColors.presetStocksStrong(
                               context,
                             ).withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: AppSpacing.radiusPill,
                             border: Border.all(
                               color: AppColors.presetStocksStrong(
                                 context,
@@ -1921,7 +1922,7 @@ class _LineCard extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: statusColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(9),
+                      borderRadius: AppSpacing.radiusPill,
                       border: Border.all(
                         color: statusColor.withValues(alpha: 0.4),
                       ),
@@ -2035,7 +2036,7 @@ class _LineCard extends StatelessWidget {
                             color: AppColors.warningStrong(
                               context,
                             ).withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: AppSpacing.radiusPill,
                             border: Border.all(
                               color: AppColors.warningStrong(
                                 context,
@@ -2094,7 +2095,7 @@ class _HistoryChip extends StatelessWidget {
         color: isAdd
             ? AppColors.successStrong(context).withValues(alpha: 0.14)
             : AppColors.warningStrong(context).withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: AppSpacing.radiusPill,
         border: Border.all(
           color: (isAdd
                   ? AppColors.successStrong(context)
@@ -2509,7 +2510,7 @@ class _ScanBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Row(
@@ -2627,7 +2628,7 @@ class _ManualStatusCard extends StatelessWidget {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Column(
@@ -2668,7 +2669,7 @@ class _ManualStatusCard extends StatelessWidget {
             ],
           ),
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppSpacing.radiusPill,
             child: LinearProgressIndicator(
               value: target > 0 ? count / target : 0,
               minHeight: 5,

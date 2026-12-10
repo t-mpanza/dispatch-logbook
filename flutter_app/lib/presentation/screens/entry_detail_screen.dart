@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -782,7 +783,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                                                     context,
                                                   ),
                                             borderRadius:
-                                                BorderRadius.circular(6),
+                                                AppSpacing.radiusPill,
                                             border: Border.all(
                                               color: slip.isLoaded
                                                   ? AppColors.successStrong(
@@ -1047,7 +1048,7 @@ class _IbtLineRow extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               ClipRRect(
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: AppSpacing.radiusPill,
                 child: LinearProgressIndicator(
                   value: pct,
                   minHeight: 5,

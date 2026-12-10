@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -498,7 +499,7 @@ class _NewEntryScreenState extends State<NewEntryScreen> {
                           height: 46,
                           decoration: BoxDecoration(
                             color: AppColors.presetStocks.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: AppSpacing.radiusCard,
                           ),
                           child: const Icon(
                             Icons.exposure_plus_1_rounded,
@@ -571,7 +572,7 @@ class _NewEntryScreenState extends State<NewEntryScreen> {
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
           color: active ? color.withValues(alpha: 0.16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: AppSpacing.radiusCard,
           border: Border.all(
             color: active ? color.withValues(alpha: 0.5) : AppColors.dynamicBorder(context),
           ),
@@ -626,7 +627,7 @@ class _PresetCard extends StatelessWidget {
           color: selected
               ? color.withValues(alpha: 0.2)
               : AppColors.dynamicBackgroundSecondary(context),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: AppSpacing.radiusCard,
           border: Border.all(
             color: selected ? color : AppColors.dynamicBorderLight(context),
             width: selected ? 1.6 : 1,

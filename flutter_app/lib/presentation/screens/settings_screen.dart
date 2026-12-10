@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -254,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.warning.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: Icon(
                     isSun ? Icons.wb_sunny_rounded : Icons.nightlight_round,
@@ -307,7 +308,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.info.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: Icon(
                     Icons.nfc_rounded,
@@ -359,7 +360,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.warning.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: Icon(
                     Icons.volume_up_rounded,
@@ -413,7 +414,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: Icon(
                     Icons.person_rounded,
@@ -507,7 +508,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.success.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: const Icon(
                     Icons.mark_email_read_rounded,
@@ -610,7 +611,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.presetStocks.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: _checking
                       ? const Padding(
@@ -674,7 +675,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 46,
                   decoration: BoxDecoration(
                     color: AppColors.error.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: AppSpacing.radiusCard,
                   ),
                   child: const Icon(
                     Icons.bug_report_rounded,
@@ -1028,7 +1029,7 @@ class _RemindersCardState extends State<_RemindersCard> {
                 height: 46,
                 decoration: BoxDecoration(
                   color: AppColors.warning.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: AppSpacing.radiusCard,
                 ),
                 child: const Icon(
                   Icons.alarm_rounded,
@@ -1094,7 +1095,7 @@ class _RemindersCardState extends State<_RemindersCard> {
                       ),
                       decoration: BoxDecoration(
                         color: AppColors.dynamicCardSurface(context),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: AppSpacing.radiusInner,
                         border: Border.all(
                           color: AppColors.dynamicBorder(context),
                         ),
@@ -1188,7 +1189,7 @@ class _SyncCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: (healthy ? AppColors.success : AppColors.primary)
                   .withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: AppSpacing.radiusCard,
             ),
             child: syncing
                 ? const Padding(

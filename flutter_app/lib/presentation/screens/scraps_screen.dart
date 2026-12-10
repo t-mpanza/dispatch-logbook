@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -621,7 +622,7 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                       ),
                       decoration: BoxDecoration(
                         color: AppColors.error.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: AppSpacing.radiusInner,
                         border: Border.all(
                           color: AppColors.error.withValues(alpha: 0.3),
                         ),
@@ -688,7 +689,7 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                 height: 46,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: AppSpacing.radiusCard,
                 ),
                 child: Icon(Icons.nfc_rounded, color: color, size: 24),
               ),
@@ -807,7 +808,7 @@ class _ActionTile extends StatelessWidget {
         height: 52,
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: AppSpacing.radiusCard,
           border: Border.all(color: color.withValues(alpha: 0.4)),
         ),
         child: Row(
@@ -846,7 +847,7 @@ class _ScanBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Row(

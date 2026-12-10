@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -79,7 +80,7 @@ class _HistoryScreenState extends State<HistoryScreen>
                 indicatorSize: TabBarIndicatorSize.tab,
                 indicator: BoxDecoration(
                   color: AppColors.primary.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppSpacing.radiusInner,
                 ),
                 labelColor: AppColors.dynamicTextPrimary(context),
                 unselectedLabelColor: AppColors.dynamicTextMuted(context),
@@ -384,7 +385,7 @@ class _MonthCard extends StatelessWidget {
             height: 40,
             decoration: BoxDecoration(
               color: AppColors.primary.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(13),
+              borderRadius: AppSpacing.radiusInner,
             ),
             child: Icon(
               Icons.calendar_month_rounded,
@@ -455,14 +456,14 @@ class _WeekSection extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceSunk(context),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           dense: true,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: AppSpacing.radiusCard,
           ),
           title: Text(
             'Week $weekNum · ${AppFormatters.getWeekRangeLabel(sampleDate)}',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -257,7 +258,7 @@ class _LoadingSheetScreenState extends State<LoadingSheetScreen> {
                                 backgroundColor: AppColors.primary,
                                 foregroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: AppSpacing.radiusCard,
                                 ),
                               ),
                               icon: const Icon(Icons.add_rounded, size: 28),
@@ -606,7 +607,7 @@ class _TruckCard extends StatelessWidget {
                   height: 30,
                   decoration: BoxDecoration(
                     color: AppColors.dynamicCardSurface(context),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: AppSpacing.radiusInner,
                   ),
                   child: Center(
                     child: Text(
@@ -633,7 +634,7 @@ class _TruckCard extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppSpacing.radiusInner,
                     border: Border.all(
                       color: AppColors.dynamicAccent(
                         context,
@@ -692,7 +693,7 @@ class _TruckCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: AppSpacing.radiusPill,
                       child: LinearProgressIndicator(
                         value: pct,
                         minHeight: 6,
@@ -764,7 +765,7 @@ class _TruckCard extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: AppColors.dynamicCardSurface(context),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppSpacing.radiusInner,
                   border: Border.all(
                     color: AppColors.dynamicAccent(
                       context,
@@ -832,7 +833,7 @@ class _TruckCard extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: AppColors.dynamicCardSurface(context),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppSpacing.radiusInner,
                   border: Border.all(
                     color: AppColors.infoStrong(
                       context,

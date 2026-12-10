@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/glass_decorations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -522,7 +523,7 @@ class _StocksRunCard extends StatelessWidget {
               height: 46,
               decoration: BoxDecoration(
                 color: AppColors.presetStocks.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppSpacing.radiusCard,
                 border: Border.all(
                   color: AppColors.presetStocks.withValues(alpha: 0.4),
                 ),
@@ -563,7 +564,7 @@ class _StocksRunCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(5),
+                          borderRadius: AppSpacing.radiusPill,
                           child: LinearProgressIndicator(
                             value: pct,
                             minHeight: 8,

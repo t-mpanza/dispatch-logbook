@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -201,9 +202,9 @@ class _TrucksScreenState extends State<TrucksScreen> {
                               trip?.targetQuantity ?? entry.expectedTotal ?? 0;
                           return Material(
                             color: AppColors.dynamicSurfaceRaised(context),
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: AppSpacing.radiusCard,
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: AppSpacing.radiusCard,
                               onTap: () => _open(entry),
                               child: Padding(
                                 padding: const EdgeInsets.all(13),
@@ -216,7 +217,7 @@ class _TrucksScreenState extends State<TrucksScreen> {
                                         color: AppColors.infoStrong(
                                           context,
                                         ).withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(11),
+                                        borderRadius: AppSpacing.radiusInner,
                                       ),
                                       child: Icon(
                                         Icons.local_shipping_rounded,

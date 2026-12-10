@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/scan_sounds.dart';
 import '../../data/models/entry.dart';
@@ -25,6 +26,7 @@ import '../../dispatch/domain/manifest_codec.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
+import '../widgets/tyre_block.dart';
 
 /// THE truck screen — invoice scope (no cash), built to the reviewed
 /// HTML prototype (design/truck-screen-prototype.html). Accordions are
@@ -1080,7 +1082,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Row(
@@ -1121,7 +1123,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -1173,7 +1175,7 @@ class _TruckScreenState extends State<TruckScreen>
                               horizontal: 9, vertical: 5),
                           decoration: BoxDecoration(
                             color: AppColors.dynamicSurfaceSunk(context),
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: AppSpacing.radiusPill,
                             border: Border.all(
                                 color: AppColors.dynamicBorder(context)),
                           ),
@@ -1281,7 +1283,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppSpacing.radiusPill,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Text(label,
@@ -1298,7 +1300,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceSunk(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(color: AppColors.dynamicBorderLight(context)),
       ),
       child: Column(
@@ -1376,7 +1378,7 @@ class _TruckScreenState extends State<TruckScreen>
           color: selected
               ? AppColors.infoStrong(context).withValues(alpha: 0.16)
               : AppColors.dynamicSurfaceRaised(context),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppSpacing.radiusPill,
           border: Border.all(
             color: selected
                 ? AppColors.infoStrong(context).withValues(alpha: 0.7)
@@ -1398,7 +1400,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: AppColors.warningStrong(context).withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppSpacing.radiusInner,
         border: Border.all(
             color: AppColors.warningStrong(context).withValues(alpha: 0.5)),
       ),
@@ -1429,7 +1431,7 @@ class _TruckScreenState extends State<TruckScreen>
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(
           color: _scanArmed
               ? color.withValues(alpha: 0.5)
@@ -1446,7 +1448,7 @@ class _TruckScreenState extends State<TruckScreen>
                 height: 42,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppSpacing.radiusInner,
                 ),
                 child: Icon(Icons.nfc_rounded, color: color, size: 22),
               ),
@@ -1537,7 +1539,7 @@ class _TruckScreenState extends State<TruckScreen>
                           horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: AppColors.infoStrong(context).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: AppSpacing.radiusPill,
                         border: Border.all(
                             color: AppColors.infoStrong(context)
                                 .withValues(alpha: 0.4)),
@@ -1641,7 +1643,7 @@ class _TruckScreenState extends State<TruckScreen>
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: AppSpacing.radiusCard,
           border: Border.all(color: color.withValues(alpha: 0.5)),
         ),
         child: Row(
@@ -1677,7 +1679,7 @@ class _TruckScreenState extends State<TruckScreen>
     return Container(
       decoration: BoxDecoration(
         color: AppColors.dynamicSurfaceRaised(context),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppSpacing.radiusCard,
         border: Border.all(color: AppColors.dynamicBorder(context)),
       ),
       child: Column(
@@ -1702,7 +1704,7 @@ class _TruckScreenState extends State<TruckScreen>
                     height: 30,
                     decoration: BoxDecoration(
                       color: color,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: AppSpacing.radiusPill,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1776,7 +1778,7 @@ class _TruckScreenState extends State<TruckScreen>
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
+                        borderRadius: AppSpacing.radiusPill),
                   ),
                   icon: const Icon(Icons.delete_outline_rounded, size: 15),
                   label: const Text('REMOVE DOCUMENT',
@@ -1826,7 +1828,7 @@ class _TruckScreenState extends State<TruckScreen>
                 ],
                 const SizedBox(height: 5),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: AppSpacing.radiusPill,
                   child: LinearProgressIndicator(
                     value: line.targetTotal > 0
                         ? (line.loadedQuantity / line.targetTotal).clamp(0.0, 1.0)
@@ -1923,90 +1925,27 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   Widget _tyreBlock(BuildContext context, StagedDoc doc, SlipTyre tyre) {
-    final loaded = tyre.isLoaded;
-    final border = loaded
-        ? AppColors.successStrong(context)
-        : AppColors.dynamicTextMuted(context).withValues(alpha: 0.35);
-    final fill = loaded
-        ? AppColors.successStrong(context).withValues(alpha: 0.14)
-        : AppColors.dynamicSurfaceRaised(context);
+    // THE tyre display — one shape everywhere (Sir Kiddow, 2026-12-10).
     return GestureDetector(
       onTap: () => _blockAction(doc, tyre),
       onLongPress: () => _blockAction(doc, tyre),
-      child: Container(
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: border, width: 1.2),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    // SIZE first — the yard's primary identifier
-                    // (Sir Kiddow, 2026-12-10).
-                    tyre.size != null && tyre.size!.isNotEmpty
-                        ? tyre.size!
-                        : (tyre.slipNumber ?? tyre.serial ?? '?').toString(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                        color: loaded
-                            ? AppColors.successStrong(context)
-                            : AppColors.dynamicTextPrimary(context)),
-                  ),
+      child: TyreBlock(
+        tyre: tyre,
+        trailing: tyre.isScrap
+            ? Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.errorStrong(context),
+                  borderRadius: AppSpacing.radiusPill,
                 ),
-                if (tyre.isScrap)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppColors.errorStrong(context),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: const Text('D',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white)),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              [
-                if (tyre.slipNumber != null) '${tyre.slipNumber}',
-                if (tyre.make != null && tyre.make!.isNotEmpty) tyre.make!,
-                if (tyre.pattern != null && tyre.pattern!.isNotEmpty)
-                  tyre.pattern!,
-              ].join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 11, color: AppColors.dynamicTextMuted(context)),
-            ),
-            if (tyre.serial != null && tyre.serial!.isNotEmpty) ...[
-              const SizedBox(height: 3),
-              Text(tyre.serial!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'monospace',
-                      letterSpacing: 0.5,
-                      color: AppColors.dynamicTextSecondary(context))),
-            ],
-          ],
-        ),
+                child: const Text('D',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white)),
+              )
+            : null,
       ),
     );
   }
@@ -2147,7 +2086,7 @@ class _TruckScreenState extends State<TruckScreen>
                   onPressed: () => Navigator.pop(sheetContext, true),
                   style: FilledButton.styleFrom(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
+                          borderRadius: AppSpacing.radiusCard)),
                   child: const Text('SAVE',
                       style: TextStyle(fontWeight: FontWeight.w900)),
                 ),
