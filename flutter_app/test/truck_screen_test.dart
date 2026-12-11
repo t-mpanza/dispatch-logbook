@@ -159,9 +159,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       await tester.pump();
 
-      // The manual document section exists with its target count.
+      // The manual document section exists with its target count and the
+      // ON/OFF toggle (Sir Kiddow, 2026-12-11).
       expect(find.text('MANUAL'), findsWidgets);
       expect(find.text('0/5'), findsOneWidget);
+      expect(find.byType(Switch), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -200,9 +202,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       await tester.pump();
 
-      expect(find.text('96962259'), findsWidgets); // headline + sub-line
+      expect(find.text('96962259'), findsWidgets); // slip headline
       expect(find.text('2608E105'), findsOneWidget);
-      expect(find.text('96962259 · GOOD YEAR · M90L'), findsOneWidget);
+      // SLIP NUMBER is the #1 line (Sir Kiddow, 2026-12-11); size ·
+      // make · pattern sits under it.
+      expect(find.text('GOOD YEAR · M90L'), findsOneWidget);
       // Reject tyre carries the D badge.
       expect(find.text('D'), findsOneWidget);
       expect(find.text('REMOVE DOCUMENT'), findsWidgets);

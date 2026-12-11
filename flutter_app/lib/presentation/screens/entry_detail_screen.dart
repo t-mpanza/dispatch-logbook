@@ -17,6 +17,7 @@ import '../../data/services/audio_service.dart';
 import '../../data/repositories/entry_repository.dart';
 import '../../dispatch/domain/manifest_codec.dart';
 import '../entry_route.dart';
+import '../widgets/tyre_block.dart';
 import '../widgets/counter_panel.dart';
 import '../widgets/counter_progress.dart';
 import '../widgets/event_log_view.dart';
@@ -764,73 +765,16 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                                     ),
                                   ],
                                   const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 5,
-                                    runSpacing: 5,
+                                  Column(
                                     children: [
                                       for (final slip in doc.slips)
-                                        Container(
+                                        Padding(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 7,
                                             vertical: 3,
                                           ),
-                                          decoration: BoxDecoration(
-                                            color: slip.isLoaded
-                                                ? AppColors.successStrong(
-                                                    context,
-                                                  ).withValues(alpha: 0.14)
-                                                : AppColors.dynamicSurfaceSunk(
-                                                    context,
-                                                  ),
-                                            borderRadius:
-                                                AppSpacing.radiusPill,
-                                            border: Border.all(
-                                              color: slip.isLoaded
-                                                  ? AppColors.successStrong(
-                                                      context,
-                                                    ).withValues(alpha: 0.4)
-                                                  : AppColors.dynamicBorder(
-                                                      context,
-                                                    ),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                slip.isLoaded
-                                                    ? Icons
-                                                          .check_circle_rounded
-                                                    : Icons
-                                                          .radio_button_unchecked_rounded,
-                                                size: 11,
-                                                color: slip.isLoaded
-                                                    ? AppColors.successStrong(
-                                                        context,
-                                                      )
-                                                    : AppColors
-                                                          .dynamicTextMuted(
-                                                            context,
-                                                          ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                '${slip.slipNumber ?? '—'}',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w800,
-                                                  fontFamily: 'monospace',
-                                                  color: slip.isLoaded
-                                                      ? AppColors.successStrong(
-                                                          context,
-                                                        )
-                                                      : AppColors
-                                                            .dynamicTextPrimary(
-                                                              context,
-                                                            ),
-                                                ),
-                                              ),
-                                            ],
+                                          child: TyreBlock(
+                                            tyre: slip,
+                                            loaded: slip.isLoaded,
                                           ),
                                         ),
                                     ],

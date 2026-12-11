@@ -61,11 +61,11 @@ void main() {
       serial: '2608E105',
     );
 
-    testWidgets('size is the headline; slip · make · pattern; serial chip',
+    testWidgets('slip number is the headline; size · make · pattern under it',
         (tester) async {
       await tester.pumpWidget(wrap(TyreBlock(tyre: tyre)));
-      expect(find.text('295/80R22.5'), findsOneWidget);
-      expect(find.text('96975621 · AEOLUS · M90L'), findsOneWidget);
+      expect(find.text('96975621'), findsOneWidget);
+      expect(find.text('295/80R22.5 · AEOLUS · M90L'), findsOneWidget);
       expect(find.text('2608E105'), findsOneWidget);
       expect(find.byIcon(Icons.radio_button_unchecked_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -82,7 +82,7 @@ void main() {
       await tester.pumpWidget(
         wrap(TyreBlock(tyre: tyre), brightness: Brightness.light),
       );
-      expect(find.text('295/80R22.5'), findsOneWidget);
+      expect(find.text('96975621'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

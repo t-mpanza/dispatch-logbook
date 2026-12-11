@@ -16,6 +16,7 @@ import '../../data/services/database_service.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/domain/country_loads.dart';
 import '../widgets/ui_kit.dart';
+import '../country_legacy_migration.dart';
 import 'country_truck_screen.dart';
 
 /// COUNTRY LOADS home — the day's country trucks + the PLAN phase.
@@ -84,89 +85,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
   // ── Legacy migration: one v11 day sheet → per-REG entries ─────────────
 
   Future<void> _migrateLegacy(String dayKey) async {
-    // Capture the repo before any await — the context must not cross gaps.
-    final repo = context.read<EntryRepository>();
-    final raw = await DatabaseService.getCountryLoadsData(dayKey);
-    if (raw == null || !mounted) return;
-    final existing = (await DatabaseService.getEntriesByDay(dayKey))
-        .where((e) => e.tags.any((t) => t.toLowerCase() == 'country'));
-    if (existing.isNotEmpty) return;
-    Map<String, dynamic> old;
-    try {
-      old = jsonDecode(raw) as Map<String, dynamic>;
-    } catch (_) {
-      return;
-    }
-    final byReg = <String, List<Map<String, dynamic>>>{};
-    String despatched = '';
-    String received = '';
-    despatched = old['despatchedBy']?.toString() ?? '';
-    received = old['receivedBy']?.toString() ?? '';
-    for (final r in (old['rows'] as List? ?? const [])) {
-      if (r is! Map<String, dynamic>) continue;
-      final reg = (r['reg']?.toString() ?? '').trim().toUpperCase();
-      byReg.putIfAbsent(reg.isEmpty ? 'UNASSIGNED' : reg, () => []).add(r);
-    }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final entry in byReg.entries) {
-      final reg = entry.key;
-      final rows = <CountryLoadRow>[];
-      var driver = '';
-      for (final r in entry.value) {
-        driver = r['driver']?.toString() ?? driver;
-        final customer = r['customerName']?.toString() ?? '';
-        // PER-INV (Sir Kiddow, 2026-12-10): every legacy customer row
-        // expands into one row per invoice. The old customer-level chalk
-        // number is dropped — new per-INV numbers are assigned on
-        // staging.
-        for (final inv in (r['invoices'] as List? ?? const [])) {
-          if (inv is! Map<String, dynamic>) continue;
-          final invoice = CountryInvoice.fromJson(inv);
-          final row = CountryLoadRow(
-            customerName: invoice.customerName?.isNotEmpty == true
-                ? invoice.customerName!
-                : customer,
-          );
-          row.invoices.add(invoice);
-          rows.add(row);
-        }
-      }
-      rows.sort((a, b) => b.totalTyres.compareTo(a.totalTyres));
-      if (rows.isEmpty) continue;
-      final sheet = CountryTruckSheet(
-        reg: reg == 'UNASSIGNED' ? '' : reg,
-        driver: driver,
-        despatchedBy: despatched,
-        receivedBy: received,
-        rows: rows,
-      );
-      final trip = LoadingSheetTrip(
-        id: IdGenerator.generate(),
-        reg: sheet.reg,
-        driverName: driver,
-        tripId: 'COUNTRY',
-        quantityLoaded: sheet.loadedTyres,
-        targetQuantity: sheet.totalTyres > 0 ? sheet.totalTyres : null,
-        startTime: now,
-        createdAt: now,
-        countrySheetJson: jsonEncode(sheet.toJson()),
-      );
-      await repo.saveEntry(Entry(
-        id: IdGenerator.generate(),
-        title: sheet.reg.isEmpty ? 'COUNTRY' : 'COUNTRY · ${sheet.reg}',
-        tags: const ['country'],
-        notes: const [],
-        attachments: const [],
-        loadingSheetTrips: [trip],
-        expectedTotal: sheet.totalTyres > 0 ? sheet.totalTyres : null,
-        createdAt: now,
-        updatedAt: now,
-        dayKey: dayKey,
-        monthKey: AppFormatters.monthKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
-        yearKey: AppFormatters.yearKey(DateTime.tryParse(dayKey) ?? DateTime.now()),
-      ));
-    }
-    await DatabaseService.deleteCountryLoadsData(dayKey);
+    await migrateLegacyCountrySheet(context, dayKey);
   }
 
   // ── PLAN phase: fetch INVs, dedicate each to a REG ────────────────────
@@ -1206,10 +1125,14 @@ class _TruckCard extends StatelessWidget {
         : null;
     final invDone = sheet?.invoicesDone ?? 0;
     final invTotal = sheet?.invoicesTotal ?? 0;
-    final customerNames = sheet == null
+    // INV numbers are the preview — no customer grouping (Sir Kiddow,
+    // 2026-12-11).
+    final invNos = sheet == null
         ? const <String>[]
-        : {for (final r in sheet.rows) if (r.customerName.isNotEmpty) r.customerName}
-            .toList();
+        : [
+            for (final r in sheet.rows)
+              for (final i in r.invoices) i.documentNo,
+          ];
     return Material(
       color: AppColors.dynamicSurfaceRaised(context),
       borderRadius: AppSpacing.radiusCard,
@@ -1267,12 +1190,10 @@ class _TruckCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (customerNames.isNotEmpty)
+                    if (invNos.isNotEmpty)
                       Text(
-                        customerNames.take(2).join(' · ') +
-                            (customerNames.length > 2
-                                ? ' +${customerNames.length - 2}'
-                                : ''),
+                        invNos.take(2).join(' · ') +
+                            (invNos.length > 2 ? ' +${invNos.length - 2}' : ''),
                         style: TextStyle(
                           fontSize: 10,
                           color: AppColors.infoStrong(context),

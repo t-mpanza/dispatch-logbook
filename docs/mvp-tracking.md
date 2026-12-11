@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-035 · 2026-12-11 · main agent · v4.3.1 — the field corrections (Sir Kiddow's audit)
+- Did (Sir Kiddow's audit — taken as gospel, no excuses): (1) CUSTOMER NAME OVER DOC NUMBER, ANY TIME OF THE DAY: the truck staging was fetching slips WITHOUT the block-level customer, so accordions showed only numbers — staging now uses fetchDeliveryBlock (live-verified: the customer lives on the inv/dibt object) and the accordion shows the name with the number under it. (2) SLIP NUMBER IS #1 IN A TYRE BLOCK, not the size — TyreBlock headline is now the slip number; size · make · pattern is the sub-line (tests updated). (3) NO INVOICE GROUPING, ANYWHERE: legacy grouped sheets now expand to per-INV rows from the truck screen too (shared migration, any open path); the truck-card preview lists INV numbers instead of customer groups. (4) BLOCKS NOT LISTS: the entry-detail manifest chips are now TyreBlocks — the one tyre shape app-wide. (5) TYPED UID REMOVED SYSTEM-WIDE (stocks fallback gone — UIDs aren't human-readable). (6) MANUAL IS A TOGGLE: a switch on the MANUAL block in truck, country truck and stocks — while ON, every scan belongs to MANUAL (a tyre already in a doc is rejected loudly naming the doc); while OFF, normal routing.
+- Evidence: 284 default tests green (toggle switch pinned in the truck test); analyze clean.
+- Next: CI + release verification (v4.3.1).
+
 ### S-034 · 2026-12-10 · main agent · unification phases 2-4: every screen on the kit tokens
 - Did (Sir Kiddow: "proceed all of the phases till the last one all the way to a release"): PHASE 2 — truck screen tyre blocks now render through the shared TyreBlock (D scrap badge as trailing), radii tokenized across truck/trucks/day/today. PHASE 3 — stocks + scraps tokenized (stocks already on AppCard). PHASE 4 — entry detail, loading sheet, history, settings, new-entry tokenized. Every visible string preserved — zero test churn; all 284 tests green after each phase. The radius/padding scale (AppSpacing) is now the single source across all 16 screens.
 - Evidence: 284 default tests green locally; analyze clean; nightly CI verified.

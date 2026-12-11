@@ -311,10 +311,29 @@ class DispatchApi {
   static Future<DeliveryDocumentBlock?> fetchDeliveryDocument(
     String inv,
   ) async {
+    return fetchDeliveryBlock(inv: inv);
+  }
+
+  /// One document fetched as a BLOCK — INV or DIBT — with the CUSTOMER
+  /// at the block level (the live-verified shape; the slips do NOT carry
+  /// the customer). The truck staging uses this so the accordion can
+  /// show the CUSTOMER NAME over the doc number (Sir Kiddow,
+  /// 2026-12-11).
+  static Future<DeliveryDocumentBlock?> fetchDeliveryBlock({
+    String inv = '',
+    String dibt = '',
+  }) async {
     const q = r'''
     query MyQuery($inv: String, $dibt: String, $amsInv: String, $ibt: String) {
       getDeliveryInfo(getDeliveryInfo: {amsInv: $amsInv, dibt: $dibt, ibt: $ibt, inv: $inv}) {
         inv {
+          customerName customerCode total
+          slips {
+            slip_number size make serial pattern location_code uid loaded
+            name previous_reg scan_time dump
+          }
+        }
+        dibt {
           customerName customerCode total
           slips {
             slip_number size make serial pattern location_code uid loaded
@@ -326,12 +345,17 @@ class DispatchApi {
     ''';
     final data = await _post(
       query: q,
-      variables: {'inv': inv, 'dibt': '', 'amsInv': '', 'ibt': ''},
+      variables: {'inv': inv, 'dibt': dibt, 'amsInv': '', 'ibt': ''},
     );
     final delivery = jsonMapField(data['getDeliveryInfo']);
-    final block = jsonMapField(delivery['inv']);
+    if (inv.isNotEmpty) {
+      final block = jsonMapField(delivery['inv']);
+      if (block.isEmpty) return null;
+      return DeliveryDocumentBlock.fromJson(inv, block);
+    }
+    final block = jsonMapField(delivery['dibt']);
     if (block.isEmpty) return null;
-    return DeliveryDocumentBlock.fromJson(inv, block);
+    return DeliveryDocumentBlock.fromJson(dibt, block);
   }
 
   // ── Dispatch board ─────────────────────────────────────────────────────────

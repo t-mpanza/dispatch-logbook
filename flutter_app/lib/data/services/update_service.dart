@@ -32,7 +32,7 @@ class UpdateService {
       final info = await PackageInfo.fromPlatform();
       return 'v${info.version}';
     } catch (_) {
-      return 'v4.3.0';
+      return 'v4.3.1';
     }
   }
 

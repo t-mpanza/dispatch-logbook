@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
 import '../../core/theme/app_colors.dart';
@@ -73,7 +72,6 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
 
   /// Hardened IBT scanner state.
   final NfcScanService _nfc = NfcScanService();
-  final TextEditingController _uidController = TextEditingController();
   StreamSubscription<String>? _scanSub;
   bool _scanArmed = false;
   bool _scanBusy = false;
@@ -129,7 +127,6 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
     _regController.dispose();
     _driverController.dispose();
     _searchController.dispose();
-    _uidController.dispose();
     super.dispose();
   }
 
@@ -394,54 +391,14 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
             ],
           ),
           const SizedBox(height: 10),
-          // No-hardware fallback: type the 14-hex UID and run the SAME
-          // scan pipeline (gate → commit → tally).
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _uidController,
-                  textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp('[0-9A-Fa-f]')),
-                    LengthLimitingTextInputFormatter(14),
-                  ],
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    fontFamily: 'monospace',
-                    letterSpacing: 2,
-                    color: AppColors.dynamicTextPrimary(context),
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'TYPE UID (14-HEX) — NO NFC?',
-                    hintStyle: TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.dynamicTextMuted(context),
-                      letterSpacing: 1,
-                    ),
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  onSubmitted: (_) => _submitTypedUid(),
-                ),
-              ),
-              TextButton(
-                onPressed: _scanBusy ? null : _submitTypedUid,
-                child: const Text('Scan'),
-              ),
-            ],
-          ),
           if (manual != null) ...[
             const SizedBox(height: 10),
             _ManualStatusCard(
               target: manual.target ?? 0,
               count: manual.loaded,
               slips: manual.slips,
+              active: manual.active,
+              onToggle: (v) => _setManualActive(currentEntry, v),
               onRemove: () => _removeManual(currentEntry),
             ),
           ],
@@ -490,6 +447,24 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
     if (!mounted) return;
     AppHaptics.medium();
     _showBanner('MANUAL added — 0/$count', true);
+  }
+
+  Future<void> _setManualActive(Entry entry, bool active) async {
+    final manual = _manualDocFrom(entry);
+    if (manual == null) return;
+    await _saveManualDoc(
+      entry,
+      ManifestDoc(
+        stream: 'manual',
+        documentNo: 'MANUAL',
+        target: manual.target,
+        active: active,
+        slips: manual.slips,
+      ),
+    );
+    if (!mounted) return;
+    AppHaptics.light();
+    _showBanner(active ? 'MANUAL ON — scans go to MANUAL' : 'MANUAL OFF', true);
   }
 
   Future<void> _removeManual(Entry entry) async {
@@ -576,18 +551,6 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
         AppHaptics.error();
         _showBanner('Scan rejected by system', false);
     }
-  }
-
-  Future<void> _submitTypedUid() async {
-    final uid = _uidController.text.trim().toUpperCase();
-    if (uid.isEmpty || uid.length != 14) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('UID must be 14 hex characters', false);
-      return;
-    }
-    await _handleScan(uid);
-    _uidController.clear();
   }
 
   Widget _buildAddIbtSection(Entry currentEntry, EntryRepository repo) {
@@ -679,11 +642,6 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       ),
     );
   }
-
-  /// Line items render EXACTLY in the order the manifest was fetched —
-  /// static, stable, predictable. No dynamic re-sorting mid-tally.
-
-  // ── Hardened IBT scanner ──────────────────────────────────────────────────
 
   void _showBanner(String message, bool ok) {
     _bannerTimer?.cancel();
@@ -790,13 +748,35 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       final trips = [...?entry.loadingSheetTrips];
       final idx = trips.indexWhere((t) => !t.isManual);
       final trip = idx >= 0 ? trips[idx] : null;
-      if (trip == null) {
-        // MANUAL catches free tyres even before an IBT is attached
-        // (Sir Kiddow, 2026-12-10).
-        if (_manualDocFrom(entry) != null) {
-          await _commitManualScan(entry, null, tyre, operatorId);
-          return;
+      final manualDoc = _manualDocFrom(entry);
+      final manualOn = manualDoc != null && manualDoc.active;
+
+      // MANUAL TOGGLE (Sir Kiddow, 2026-12-11): while MANUAL is ON,
+      // every scan belongs to MANUAL — a tyre already in a document is
+      // rejected loudly, never loaded.
+      if (manualOn) {
+        if (trip != null) {
+          final verdict = IbtScanEngine.evaluate(
+            trip: trip,
+            tyre: tyre,
+            sessionUids: _sessionUids,
+            operatorId: operatorId,
+          );
+          if (verdict is ScanAccepted) {
+            ScanSounds.error();
+            AppHaptics.error();
+            _showBanner(
+              'On ${verdict.documentNo} — MANUAL is ON, switch it off',
+              false,
+            );
+            return;
+          }
         }
+        await _commitManualScan(entry, trip, tyre, operatorId);
+        return;
+      }
+
+      if (trip == null) {
         ScanSounds.error();
         AppHaptics.error();
         _showBanner('Attach an IBT first', false);
@@ -811,12 +791,6 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
       );
 
       if (verdict is ScanRejected) {
-        // A tyre the IBT engine refuses is NOT in any loaded doc — the
-        // MANUAL block accepts it (Sir Kiddow, 2026-12-10).
-        if (_manualDocFrom(entry) != null) {
-          await _commitManualScan(entry, trip, tyre, operatorId);
-          return;
-        }
         ScanSounds.error();
         AppHaptics.error();
         _showBanner(verdict.message, false);
@@ -2610,12 +2584,16 @@ class _ManualStatusCard extends StatelessWidget {
     required this.target,
     required this.count,
     required this.slips,
+    required this.active,
+    required this.onToggle,
     required this.onRemove,
   });
 
   final int target;
   final int count;
   final List<SlipTyre> slips;
+  final bool active;
+  final void Function(bool) onToggle;
   final VoidCallback onRemove;
 
   @override
@@ -2655,6 +2633,10 @@ class _ManualStatusCard extends StatelessWidget {
                   fontFamily: 'monospace',
                   color: color,
                 ),
+              ),
+              Switch(
+                value: active,
+                onChanged: onToggle,
               ),
               IconButton(
                 onPressed: onRemove,

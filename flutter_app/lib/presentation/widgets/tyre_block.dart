@@ -31,11 +31,15 @@ class TyreBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isLoaded = loaded ?? tyre.isLoaded;
-    final sizeLabel = tyre.size != null && tyre.size!.isNotEmpty
-        ? tyre.size!
-        : (tyre.slipNumber ?? tyre.serial ?? '?').toString();
+    // SLIP NUMBER is the #1 identifier (Sir Kiddow, 2026-12-11) — the
+    // size is secondary, on the sub-line.
+    final headline = tyre.slipNumber != null
+        ? '${tyre.slipNumber}'
+        : (tyre.size != null && tyre.size!.isNotEmpty
+            ? tyre.size!
+            : (tyre.serial ?? '?'));
     final sub = [
-      if (tyre.slipNumber != null) '${tyre.slipNumber}',
+      if (tyre.size != null && tyre.size!.isNotEmpty) tyre.size!,
       if (tyre.make != null && tyre.make!.isNotEmpty) tyre.make!,
       if (tyre.pattern != null && tyre.pattern!.isNotEmpty) tyre.pattern!,
     ].join(' · ');
@@ -70,12 +74,14 @@ class TyreBlock extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  sizeLabel,
+                  headline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 14,
                     fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                    letterSpacing: 0.5,
                     color: isLoaded
                         ? AppColors.successStrong(context)
                         : AppColors.dynamicTextPrimary(context),

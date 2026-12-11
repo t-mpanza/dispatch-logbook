@@ -107,9 +107,11 @@ class CountryTruckSheet {
   final List<CountryLoadRow> rows;
 
   /// MANUAL free-scan block (Sir Kiddow, 2026-12-10): the target count
-  /// and the appended tyre info.
+  /// and the appended tyre info. TOGGLED (2026-12-11): scans only enter
+  /// MANUAL while [manualActive] is ON.
   int? manualTarget;
   final List<SlipTyre> manualSlips;
+  bool manualActive = true;
   int? updatedAt;
 
   bool get hasManual => manualTarget != null && manualTarget! > 0;
@@ -140,27 +142,31 @@ class CountryTruckSheet {
     'receivedBy': receivedBy,
     'updatedAt': updatedAt,
     'manualTarget': manualTarget,
+    'manualActive': manualActive,
     'manualSlips': [for (final s in manualSlips) s.toJson()],
     'rows': [for (final r in rows) r.toJson()],
   };
 
-  factory CountryTruckSheet.fromJson(Map<String, dynamic> m) =>
-      CountryTruckSheet(
-        reg: m['reg'] as String? ?? '',
-        driver: m['driver'] as String? ?? '',
-        despatchedBy: m['despatchedBy'] as String? ?? '',
-        receivedBy: m['receivedBy'] as String? ?? '',
-        updatedAt: (m['updatedAt'] as num?)?.toInt(),
-        manualTarget: (m['manualTarget'] as num?)?.toInt(),
-        manualSlips: [
-          for (final s in (m['manualSlips'] as List? ?? const []))
-            if (s is Map<String, dynamic>) SlipTyre.fromJson(s),
-        ],
-        rows: [
-          for (final r in (m['rows'] as List? ?? const []))
-            if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
-        ],
-      );
+  factory CountryTruckSheet.fromJson(Map<String, dynamic> m) {
+    final sheet = CountryTruckSheet(
+      reg: m['reg'] as String? ?? '',
+      driver: m['driver'] as String? ?? '',
+      despatchedBy: m['despatchedBy'] as String? ?? '',
+      receivedBy: m['receivedBy'] as String? ?? '',
+      updatedAt: (m['updatedAt'] as num?)?.toInt(),
+      manualTarget: (m['manualTarget'] as num?)?.toInt(),
+      manualSlips: [
+        for (final s in (m['manualSlips'] as List? ?? const []))
+          if (s is Map<String, dynamic>) SlipTyre.fromJson(s),
+      ],
+      rows: [
+        for (final r in (m['rows'] as List? ?? const []))
+          if (r is Map<String, dynamic>) CountryLoadRow.fromJson(r),
+      ],
+    );
+    sheet.manualActive = m['manualActive'] != false; // absent = ON
+    return sheet;
+  }
 }
 
 /// An INV fetched during the PLAN phase, not yet dedicated to a REG.

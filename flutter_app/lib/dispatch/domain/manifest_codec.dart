@@ -12,6 +12,7 @@ class ManifestDoc {
     this.customer,
     this.slips = const [],
     this.target,
+    this.active = true,
   });
 
   final String stream;
@@ -21,6 +22,10 @@ class ManifestDoc {
 
   /// MANUAL target count — "populate until the number".
   final int? target;
+
+  /// MANUAL is a TOGGLE (Sir Kiddow, 2026-12-11): scans only enter the
+  /// manual block while it is switched ON.
+  final bool active;
 
   int get loaded => slips.where((s) => s.isLoaded).length;
   int get total => target ?? slips.length;
@@ -58,6 +63,7 @@ class ManifestCodec {
             documentNo: (m['documentNo'] as String?) ?? '',
             customer: m['customer'] as String?,
             target: (m['target'] as num?)?.toInt(),
+            active: m['active'] != false, // absent = ON (legacy)
             slips: (m['slips'] as List<dynamic>? ?? const [])
                 .whereType<Map<String, dynamic>>()
                 .map(SlipTyre.fromJson)
@@ -78,6 +84,7 @@ class ManifestCodec {
         'documentNo': d.documentNo,
         'customer': d.customer,
         if (d.target != null) 'target': d.target,
+        'active': d.active,
         'slips': d.slips.map((sl) => sl.toJson()).toList(),
       },
   ]);

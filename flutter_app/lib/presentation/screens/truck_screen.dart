@@ -79,6 +79,10 @@ class StagedDoc {
   /// the number" (Sir Kiddow, 2026-12-10).
   final int? target;
 
+  /// MANUAL is a TOGGLE (Sir Kiddow, 2026-12-11): scans only enter the
+  /// manual block while this is ON.
+  bool manualActive = true;
+
   bool get isIbt => stream == DocumentStream.ibt;
   bool get isManual => stream == DocumentStream.manual;
   int get loaded => isIbt
@@ -202,7 +206,7 @@ class _TruckScreenState extends State<TruckScreen>
           customer: doc.customer,
           slips: doc.slips,
           target: doc.target,
-        ));
+        )..manualActive = doc.active);
       }
       if (skipped.isNotEmpty) {
         // PER-ITEM RESILIENCE (Sir Kiddow, 2026-12-08): one bad document
@@ -275,6 +279,7 @@ class _TruckScreenState extends State<TruckScreen>
             'documentNo': d.documentNo,
             'customer': d.customer,
             if (d.target != null) 'target': d.target,
+            'active': d.manualActive,
             'slips': d.slips.map((sl) => sl.toJson()).toList(),
           },
       ]);
@@ -452,9 +457,11 @@ class _TruckScreenState extends State<TruckScreen>
         _recent.insert(0, doc.documentNo);
         results.add(_StageResult(documentNo, ok: true));
       } else {
-        // M2: AMS documents ride the `inv` key — the app-05 quirk,
-        // CONFIRMED from the decoded loader.
-        final slips = await DispatchApi.fetchDeliverySlips(
+        // Block-level fetch — the CUSTOMER lives on the inv/dibt object,
+        // not the slips (live-verified). Staging carries it so the
+        // accordion shows the CUSTOMER NAME over the doc number
+        // (Sir Kiddow, 2026-12-11).
+        final block = await DispatchApi.fetchDeliveryBlock(
           inv: (stream == DocumentStream.inv ||
                   stream == DocumentStream.amsInv)
               ? documentNo
@@ -464,13 +471,14 @@ class _TruckScreenState extends State<TruckScreen>
         staged.add(StagedDoc(
           stream: stream,
           documentNo: documentNo,
-          slips: slips,
+          customer: block?.customerName,
+          slips: block?.slips ?? const [],
         ));
         _recent.insert(0, documentNo);
         results.add(_StageResult(
           documentNo,
           ok: true,
-          customer: _firstCustomer(slips),
+          customer: block?.customerName,
         ));
       }
     } on Exception catch (e) {
@@ -482,14 +490,6 @@ class _TruckScreenState extends State<TruckScreen>
         notFound: notFound,
       ));
     }
-  }
-
-  String? _firstCustomer(List<SlipTyre> slips) {
-    for (final s in slips) {
-      final c = (s.customerName ?? '').trim();
-      if (c.isNotEmpty) return c;
-    }
-    return null;
   }
 
   void _removeDocument(StagedDoc doc) async {
@@ -691,9 +691,40 @@ class _TruckScreenState extends State<TruckScreen>
       return;
     }
 
+    // MANUAL TOGGLE (Sir Kiddow, 2026-12-11): while a MANUAL block is
+    // switched ON, every scan belongs to MANUAL — a tyre already in a
+    // document is rejected loudly (never loaded, never absorbed).
+    final manualOn = _docs
+        .where((d) => d.isManual && d.manualActive)
+        .firstOrNull;
+    if (manualOn != null) {
+      for (final doc in _docs.where((d) => !d.isIbt && !d.isManual)) {
+        if (doc.slips.any((s) => s.uid == uid)) {
+          ScanSounds.error();
+          AppHaptics.error();
+          _showBanner(
+            'On ${doc.documentNo} — MANUAL is ON, switch it off',
+            false,
+          );
+          return;
+        }
+      }
+      if (manualOn.slips.length >= (manualOn.target ?? 0)) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'MANUAL complete — ${manualOn.slips.length}/${manualOn.target}',
+          false,
+        );
+        return;
+      }
+      await _commitManual(tyre, manualOn, operatorId);
+      return;
+    }
+
     // Membership routing — invoices/DIBTs first (exact uid), then IBT
     // lines by size+rubber with capacity.
-    for (final doc in _docs.where((d) => !d.isIbt)) {
+    for (final doc in _docs.where((d) => !d.isIbt && !d.isManual)) {
       if (doc.slips.any((s) => s.uid == uid)) {
         await _commitLoad(tyre, doc, operatorId);
         return;
@@ -714,22 +745,6 @@ class _TruckScreenState extends State<TruckScreen>
           }
         }
       }
-    }
-
-    // MANUAL (Sir Kiddow, 2026-12-10): tyres NOT in any loaded document
-    // are accepted by the manual block — append the tyre's info and
-    // populate until the count.
-    final manual = _docs.where((d) => d.isManual).firstOrNull;
-    if (manual != null) {
-      if (manual.slips.length >= (manual.target ?? 0)) {
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner('MANUAL complete — ${manual.slips.length}/${manual.target}',
-            false);
-        return;
-      }
-      await _commitManual(tyre, manual, operatorId);
-      return;
     }
 
     ScanSounds.error();
@@ -1740,6 +1755,22 @@ class _TruckScreenState extends State<TruckScreen>
                       ],
                     ),
                   ),
+                  if (doc.isManual)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Switch(
+                        value: doc.manualActive,
+                        onChanged: (v) {
+                          AppHaptics.light();
+                          setState(() => doc.manualActive = v);
+                          _showBanner(
+                            v ? 'MANUAL ON — scans go to MANUAL' : 'MANUAL OFF',
+                            true,
+                          );
+                          unawaited(_persist());
+                        },
+                      ),
+                    ),
                   Text('${doc.loaded}/${doc.total}',
                       style: TextStyle(
                           fontSize: 13,

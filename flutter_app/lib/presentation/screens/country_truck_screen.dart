@@ -21,6 +21,7 @@ import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
 import '../widgets/tyre_block.dart';
 import '../widgets/ui_kit.dart';
+import '../country_legacy_migration.dart';
 
 /// ONE country truck's sheet — REG == TRUCK (Sir Kiddow, 2026-12-08).
 ///
@@ -86,6 +87,12 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   Future<void> _load() async {
     final repo = context.read<EntryRepository>();
     final entry = await repo.getEntryById(widget.entryId);
+    if (!mounted) return;
+    // Expand any legacy grouped sheet first — per-INV rows no matter
+    // which screen opens first (Sir Kiddow, 2026-12-11).
+    if (entry != null && entry.dayKey.isNotEmpty) {
+      await migrateLegacyCountrySheet(context, entry.dayKey);
+    }
     if (!mounted) return;
     CountryTruckSheet? sheet;
     LoadingSheetTrip? trip;
@@ -372,13 +379,24 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     final sheet = _sheet;
     if (sheet == null) return;
     final slip = CountryLoadAggregator.slipForUid(sheet.rows, uid);
-    if (slip == null) {
-      // MANUAL (Sir Kiddow, 2026-12-10): a tyre NOT in any loaded INV
-      // is accepted by the manual block until the count fills.
-      if (sheet.hasManual) {
-        await _commitManual(uid);
+    // MANUAL TOGGLE (Sir Kiddow, 2026-12-11): while MANUAL is switched
+    // ON, every scan belongs to MANUAL — a tyre already in an INV is
+    // rejected loudly, never loaded.
+    if (sheet.hasManual && sheet.manualActive) {
+      if (slip != null) {
+        final inv = CountryLoadAggregator.invoiceForUid(sheet.rows, uid)!;
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'On ${inv.documentNo} — MANUAL is ON, switch it off',
+          false,
+        );
         return;
       }
+      await _commitManual(uid);
+      return;
+    }
+    if (slip == null) {
       ScanSounds.error();
       AppHaptics.error();
       _showBanner('Not on this truck', false);
@@ -627,6 +645,18 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                       ? AppColors.successStrong(context)
                       : AppColors.warningStrong(context),
                 ),
+              ),
+              Switch(
+                value: sheet.manualActive,
+                onChanged: (v) {
+                  AppHaptics.light();
+                  setState(() => sheet.manualActive = v);
+                  _showBanner(
+                    v ? 'MANUAL ON — scans go to MANUAL' : 'MANUAL OFF',
+                    true,
+                  );
+                  _touch();
+                },
               ),
               IconButton(
                 onPressed: () {
