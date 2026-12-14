@@ -73,19 +73,43 @@ class TyreBlock extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  headline,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w900,
-                    fontFamily: 'monospace',
-                    letterSpacing: 0.5,
-                    color: isLoaded
-                        ? AppColors.successStrong(context)
-                        : AppColors.dynamicTextPrimary(context),
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        headline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          fontFamily: 'monospace',
+                          letterSpacing: 0.5,
+                          color: isLoaded
+                              ? AppColors.successStrong(context)
+                              : AppColors.dynamicTextPrimary(context),
+                        ),
+                      ),
+                    ),
+                    // SCRAP / CLAIM indications (Sir Kiddow, 2026-12-14):
+                    // a block must never assume a tyre is clean.
+                    if (tyre.isScrap) ...[
+                      const SizedBox(width: 6),
+                      _flagChip(
+                        context,
+                        'SCRAP',
+                        AppColors.errorStrong(context),
+                      ),
+                    ],
+                    if (tyre.isClaim) ...[
+                      const SizedBox(width: 6),
+                      _flagChip(
+                        context,
+                        'CLAIM',
+                        AppColors.warningStrong(context),
+                      ),
+                    ],
+                  ],
                 ),
                 if (sub.isNotEmpty)
                   Text(
@@ -127,5 +151,25 @@ class TyreBlock extends StatelessWidget {
     );
     if (onTap == null) return block;
     return GestureDetector(onTap: onTap, child: block);
+  }
+
+  Widget _flagChip(BuildContext context, String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: AppSpacing.radiusPill,
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.8,
+          color: color,
+        ),
+      ),
+    );
   }
 }

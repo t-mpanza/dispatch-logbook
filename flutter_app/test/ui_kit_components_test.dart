@@ -78,6 +78,35 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('SCRAP flag on the block — dump and DUD codes',
+        (tester) async {
+      await tester.pumpWidget(wrap(TyreBlock(
+        tyre: SlipTyre(uid: 'S1', slipNumber: 11, serial: 'DUD-77'),
+      )));
+      expect(find.text('SCRAP'), findsOneWidget);
+      expect(find.text('CLAIM'), findsNothing);
+      await tester.pumpWidget(wrap(TyreBlock(
+        tyre: SlipTyre(uid: 'S2', slipNumber: 12, dump: 1),
+      )));
+      expect(find.text('SCRAP'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('CLAIM flag — dudclaim/dudcla codes and the job field',
+        (tester) async {
+      await tester.pumpWidget(wrap(TyreBlock(
+        tyre: SlipTyre(uid: 'C1', slipNumber: 13, serial: 'DUDCLA 2608E105'),
+      )));
+      expect(find.text('CLAIM'), findsOneWidget);
+      // A claim is NOT a scrap (Sir Kiddow, 2026-12-14).
+      expect(find.text('SCRAP'), findsNothing);
+      await tester.pumpWidget(wrap(TyreBlock(
+        tyre: SlipTyre(uid: 'C2', slipNumber: 14, job: 'CLAIM'),
+      )));
+      expect(find.text('CLAIM'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders in light mode without crashing', (tester) async {
       await tester.pumpWidget(
         wrap(TyreBlock(tyre: tyre), brightness: Brightness.light),

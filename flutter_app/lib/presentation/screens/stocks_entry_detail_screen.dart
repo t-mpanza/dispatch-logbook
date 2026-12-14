@@ -31,6 +31,7 @@ import '../widgets/number_pad.dart';
 import '../widgets/photo_lightbox.dart';
 import '../widgets/tags_input.dart';
 import '../widgets/ui_kit.dart';
+import '../widgets/tyre_block.dart';
 import '../widgets/voice_recorder_sheet.dart';
 
 /// THE stocks / IBT tally screen — the heart of the app.
@@ -2663,32 +2664,7 @@ class _ManualStatusCard extends StatelessWidget {
           for (final s in slips)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.check_circle_rounded,
-                    size: 15,
-                    color: AppColors.successStrong(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      [
-                        if (s.size != null && s.size!.isNotEmpty) s.size!,
-                        if (s.slipNumber != null) '${s.slipNumber}',
-                        s.displayLabel,
-                      ].where((t) => t.isNotEmpty).join(' · '),
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        fontFamily: 'monospace',
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
+              child: TyreBlock(tyre: s, loaded: true),
             ),
         ],
       ),

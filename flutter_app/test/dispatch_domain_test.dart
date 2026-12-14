@@ -55,6 +55,17 @@ void main() {
     test('DUD codes anywhere count', () {
       expect(ScrapMarker.hasDudCode(['X', 'DUD-77']), isTrue);
       expect(ScrapMarker.hasDudCode(['x', null, 'y']), isFalse);
+      // DUDCLA/claim codes are NOT scraps (Sir Kiddow, 2026-12-14).
+      expect(ScrapMarker.hasDudCode(['DUDCLAIM 2608']), isFalse);
+      expect(ScrapMarker.hasDudCode(['dudcla-77']), isFalse);
+    });
+
+    test('dudclaim/dudcla codes are the claim identifier', () {
+      expect(ScrapMarker.hasDudClaimCode(['DUDCLA 2608E105']), isTrue);
+      expect(ScrapMarker.hasDudClaimCode(['DUDCLAIM 2608']), isTrue);
+      expect(ScrapMarker.hasDudClaimCode(['dudcla-77']), isTrue);
+      expect(ScrapMarker.hasDudClaimCode(['DUD-77']), isFalse);
+      expect(ScrapMarker.hasDudClaimCode([null, 'x']), isFalse);
     });
 
     test('reject cells in history count', () {

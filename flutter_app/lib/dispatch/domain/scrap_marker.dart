@@ -9,10 +9,24 @@
 class ScrapMarker {
   ScrapMarker._();
 
+  /// True when any of the codes contains `DUDCLA` / `DUDCLAIM`
+  /// (case-insensitive) — THE claim identifier (Sir Kiddow, 2026-12-14:
+  /// claims ride in the visible codes as dudclaim/dudcla).
+  static bool hasDudClaimCode(Iterable<String?> codes) {
+    for (final code in codes) {
+      final c = (code ?? '').toUpperCase().replaceAll(' ', '');
+      if (c.contains('DUDCLA')) return true;
+    }
+    return false;
+  }
+
   /// True when any of the codes contains `DUD` (case-insensitive).
+  /// DUDCLA/claim codes are EXCLUDED — a claim is not a scrap.
   static bool hasDudCode(Iterable<String?> codes) {
     for (final code in codes) {
-      if (code != null && code.toUpperCase().contains('DUD')) return true;
+      final c = (code ?? '').toUpperCase().replaceAll(' ', '');
+      if (c.contains('DUDCLA')) continue; // claims are not scraps
+      if (c.contains('DUD')) return true;
     }
     return false;
   }

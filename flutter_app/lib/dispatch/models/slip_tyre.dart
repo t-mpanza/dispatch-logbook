@@ -76,7 +76,12 @@ class SlipTyre {
   bool get isRejectAccepted => (rejectAccepted ?? 0) == 1;
   bool get isDump => (dump ?? 0) == 1;
   bool get isOnRim => (onRim ?? 0) == 1;
-  bool get isClaim => job != null && job!.trim().toUpperCase() == 'CLAIM';
+  /// A CLAIM tyre — the backend `job` flag OR the visible-code
+  /// convention `DUDCLA`/`DUDCLAIM` in serial/pattern/size (Sir Kiddow,
+  /// 2026-12-14: dudclaim/dudcla is the claim identifier).
+  bool get isClaim =>
+      (job != null && job!.trim().toUpperCase() == 'CLAIM') ||
+      ScrapMarker.hasDudClaimCode([serial, pattern, size]);
 
   /// Failed tyre (scrap): `reject_accepted = 2`, a `DUD` code in the
   /// visible fields or the backend dump flag.

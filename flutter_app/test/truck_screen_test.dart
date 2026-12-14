@@ -207,8 +207,9 @@ void main() {
       // SLIP NUMBER is the #1 line (Sir Kiddow, 2026-12-11); size ·
       // make · pattern sits under it.
       expect(find.text('GOOD YEAR · M90L'), findsOneWidget);
-      // Reject tyre carries the D badge.
-      expect(find.text('D'), findsOneWidget);
+      // Reject tyre carries the SCRAP flag on the block (Sir Kiddow,
+      // 2026-12-14: no block assumes a tyre is clean).
+      expect(find.text('SCRAP'), findsOneWidget);
       expect(find.text('REMOVE DOCUMENT'), findsWidgets);
       // IBT section is lines, not blocks.
       await tester.tap(find.text('IBT122773').last);

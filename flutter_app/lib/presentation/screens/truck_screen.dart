@@ -834,7 +834,7 @@ class _TruckScreenState extends State<TruckScreen>
           if (doc.isIbt) {
             _markLineLoaded(doc, tyre);
           } else {
-            _markSlipLoaded(doc, uid);
+            _markSlipLoaded(doc, tyre);
           }
         });
         ScanSounds.success();
@@ -863,7 +863,7 @@ class _TruckScreenState extends State<TruckScreen>
             if (doc.isIbt) {
               _markLineLoaded(doc, tyre);
             } else {
-              _markSlipLoaded(doc, uid);
+              _markSlipLoaded(doc, tyre);
             }
           });
           ScanSounds.success();
@@ -881,11 +881,19 @@ class _TruckScreenState extends State<TruckScreen>
     }
   }
 
-  void _markSlipLoaded(StagedDoc doc, String uid) {
+  void _markSlipLoaded(StagedDoc doc, SlipTyre rich) {
     for (final s in doc.slips) {
-      if (s.uid == uid) {
+      if (s.uid == rich.uid) {
         final i = doc.slips.indexOf(s);
-        doc.slips[i] = s.copyWith(loaded: 1, previousReg: _reg);
+        doc.slips[i] = s.copyWith(
+          loaded: 1,
+          previousReg: _reg,
+          // Carry the rich lookup's scrap/claim markers onto the
+          // persisted block (Sir Kiddow, 2026-12-14).
+          dump: rich.dump,
+          job: rich.job,
+          rejectAccepted: rich.rejectAccepted,
+        );
         return;
       }
     }
@@ -1956,28 +1964,12 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   Widget _tyreBlock(BuildContext context, StagedDoc doc, SlipTyre tyre) {
-    // THE tyre display — one shape everywhere (Sir Kiddow, 2026-12-10).
+    // THE tyre display — one shape everywhere, with the SCRAP/CLAIM
+    // flags built in (Sir Kiddow, 2026-12-14).
     return GestureDetector(
       onTap: () => _blockAction(doc, tyre),
       onLongPress: () => _blockAction(doc, tyre),
-      child: TyreBlock(
-        tyre: tyre,
-        trailing: tyre.isScrap
-            ? Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.errorStrong(context),
-                  borderRadius: AppSpacing.radiusPill,
-                ),
-                child: const Text('D',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white)),
-              )
-            : null,
-      ),
+      child: TyreBlock(tyre: tyre),
     );
   }
 
