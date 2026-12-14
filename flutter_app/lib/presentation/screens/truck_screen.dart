@@ -25,8 +25,10 @@ import '../../dispatch/domain/ibt_scan_engine.dart';
 import '../../dispatch/domain/manifest_codec.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
+import '../../dispatch/models/dispatch_models.dart';
 import '../../dispatch/models/slip_tyre.dart';
 import '../widgets/tyre_block.dart';
+import '../widgets/ui_kit.dart';
 
 /// THE truck screen — invoice scope (no cash), built to the reviewed
 /// HTML prototype (design/truck-screen-prototype.html). Accordions are
@@ -125,6 +127,10 @@ class _TruckScreenState extends State<TruckScreen>
   Timer? _bannerTimer;
   int? _operatorId;
   String? _operatorName;
+
+  /// The location code of the last scanned tyre — suggestions prefer
+  /// tyres near it (Sir Kiddow, 2026-12-14: scan order = yard path).
+  String? _lastLocation;
 
   @override
   void initState() {
@@ -431,10 +437,15 @@ class _TruckScreenState extends State<TruckScreen>
     });
     final ok = results.where((r) => r.ok).length;
     final failed = results.length - ok;
+    final already = results
+        .where((r) => (r.loaded ?? 0) > 0)
+        .fold<int>(0, (sum, r) => sum + r.loaded!);
     _showBanner(
-      failed == 0
-          ? 'Staged ${results.length} document${results.length == 1 ? '' : 's'}'
-          : 'Staged $ok · $failed failed — check the chips',
+      already > 0
+          ? 'Staged $ok · $already tyres already loaded elsewhere'
+          : failed == 0
+              ? 'Staged ${results.length} document${results.length == 1 ? '' : 's'}'
+              : 'Staged $ok · $failed failed — check the chips',
       failed == 0,
     );
     if (ok > 0) unawaited(_persist());
@@ -471,6 +482,13 @@ class _TruckScreenState extends State<TruckScreen>
         final slips = block == null
             ? const <SlipTyre>[]
             : await DispatchApi.enrichSlips(block.slips);
+        final alreadyLoaded =
+            slips.where((sl) => sl.isLoaded).length;
+        final regs = <String>{
+          for (final sl in slips)
+            if ((sl.previousReg ?? '').trim().isNotEmpty)
+              sl.previousReg!.trim().toUpperCase(),
+        }.toList()..sort();
         staged.add(StagedDoc(
           stream: stream,
           documentNo: documentNo,
@@ -482,6 +500,9 @@ class _TruckScreenState extends State<TruckScreen>
           documentNo,
           ok: true,
           customer: block?.customerName,
+          loaded: alreadyLoaded,
+          total: slips.length,
+          previousRegs: regs,
         ));
       }
     } on Exception catch (e) {
@@ -834,6 +855,7 @@ class _TruckScreenState extends State<TruckScreen>
       case ScanCommitSuccess():
         setState(() {
           _sessionUids.add(uid);
+          _lastLocation = tyre.locationCode;
           if (doc.isIbt) {
             _markLineLoaded(doc, tyre);
           } else {
@@ -1305,6 +1327,8 @@ class _TruckScreenState extends State<TruckScreen>
             ? (AppColors.warningStrong(context), '${r.documentNo} dup')
             : (AppColors.errorStrong(context),
                 '${r.documentNo} ${r.notFound ? '?' : 'offline'}');
+    final already = r.loaded ?? 0;
+    final regs = r.previousRegs ?? const <String>[];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -1312,9 +1336,26 @@ class _TruckScreenState extends State<TruckScreen>
         borderRadius: AppSpacing.radiusPill,
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
-      child: Text(label,
-          style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w800, color: color)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w800, color: color)),
+          // Staging intelligence (Sir Kiddow, 2026-12-14): how much of
+          // this document is already loaded elsewhere.
+          if (r.ok && already > 0)
+            Text(
+              '$already/${r.total ?? already} already loaded'
+              '${regs.isEmpty ? '' : ' — ${regs.join(', ')}'}',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: AppColors.warningStrong(context),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1609,10 +1650,16 @@ class _TruckScreenState extends State<TruckScreen>
       }
     }
     int rank(SlipTyre t) {
+      var r = 0;
+      // The next tyre should be NEAR the last one (yard path).
+      if (_lastLocation != null &&
+          t.locationCode == _lastLocation) {
+        r -= 5;
+      }
       final slip = t.slipNumber?.toString() ?? '';
-      if (slip.endsWith(q)) return 0;
-      if (slip.startsWith(q)) return 1;
-      return 2;
+      if (slip.endsWith(q)) return r;
+      if (slip.startsWith(q)) return r + 1;
+      return r + 2;
     }
     unscanned.sort((a, b) => rank(a).compareTo(rank(b)));
     scanned.sort((a, b) => rank(a).compareTo(rank(b)));
@@ -1983,11 +2030,178 @@ class _TruckScreenState extends State<TruckScreen>
 
   Widget _tyreBlock(BuildContext context, StagedDoc doc, SlipTyre tyre) {
     // THE tyre display — one shape everywhere, with the SCRAP/CLAIM
-    // flags built in (Sir Kiddow, 2026-12-14).
+    // flags built in (Sir Kiddow, 2026-12-14). LONG-PRESS = the tyre's
+    // full story (investigation view).
     return GestureDetector(
       onTap: () => _blockAction(doc, tyre),
-      onLongPress: () => _blockAction(doc, tyre),
+      onLongPress: () => _showTyreHistory(tyre),
       child: TyreBlock(tyre: tyre),
+    );
+  }
+
+  Future<void> _showTyreHistory(SlipTyre tyre) async {
+    AppHaptics.medium();
+    final uid = tyre.uid;
+    if (uid == null || uid.isEmpty) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('No tag uid for this slip', false);
+      return;
+    }
+    var rich = tyre;
+    var history = <TyreHistoryEntry>[];
+    try {
+      final fetched = await DispatchApi.fetchTyreByUid(uid);
+      if (fetched != null) {
+        rich = fetched;
+        if (fetched.idSlip != null) {
+          history = await DispatchApi.fetchTyreHistory(fetched.idSlip!);
+        }
+      } else if (tyre.idSlip != null) {
+        history = await DispatchApi.fetchTyreHistory(tyre.idSlip!);
+      }
+    } catch (_) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Connection failed — tyre history', false);
+      return;
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.dynamicSurfaceRaised(context),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'TYRE ${rich.slipNumber ?? uid}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  const Spacer(),
+                  if (rich.isScrap)
+                    CountBadge(label: 'SCRAP', tone: PillTone.error),
+                  if (rich.isClaim) ...[
+                    const SizedBox(width: 6),
+                    CountBadge(label: 'CLAIM', tone: PillTone.warning),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (rich.size != null && rich.size!.isNotEmpty) rich.size!,
+                  if (rich.pattern != null && rich.pattern!.isNotEmpty)
+                    rich.pattern!,
+                  if (rich.make != null && rich.make!.isNotEmpty) rich.make!,
+                ].join(' · '),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (rich.serial != null && rich.serial!.isNotEmpty)
+                    CountBadge(label: 'S/N ${rich.serial}', tone: PillTone.neutral),
+                  if (rich.locationCode != null &&
+                      rich.locationCode!.isNotEmpty)
+                    CountBadge(
+                      label: 'LOC ${rich.locationCode}',
+                      tone: PillTone.info,
+                    ),
+                  if ((rich.previousReg ?? '').trim().isNotEmpty)
+                    CountBadge(
+                      label: 'ON ${rich.previousReg}',
+                      tone: PillTone.info,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'HISTORY',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.1,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (history.isEmpty)
+                Text(
+                  'No history rows for this tyre.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.dynamicTextMuted(context),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final h in history)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.timeline_rounded,
+                                size: 15,
+                                color: AppColors.dynamicTextMuted(context),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      h.workCellName ?? 'Work cell',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${h.operatorName}'
+                                      '${h.scanInTime != null ? ' · in ${h.scanInTime}' : ''}'
+                                      '${h.scanOutTime != null ? ' · out ${h.scanOutTime}' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppColors.dynamicTextMuted(
+                                          context,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -2170,6 +2384,9 @@ class _StageResult {
     this.notFound = false,
     this.duplicate = false,
     this.customer,
+    this.loaded,
+    this.total,
+    this.previousRegs,
   });
 
   final String documentNo;
@@ -2177,6 +2394,12 @@ class _StageResult {
   final bool notFound;
   final bool duplicate;
   final String? customer;
+
+  /// How much of this document is ALREADY loaded elsewhere — staging
+  /// intelligence (Sir Kiddow, 2026-12-14).
+  final int? loaded;
+  final int? total;
+  final List<String>? previousRegs;
 }
 
 /// "HOW MANY TYRES?" — the MANUAL block's target count.

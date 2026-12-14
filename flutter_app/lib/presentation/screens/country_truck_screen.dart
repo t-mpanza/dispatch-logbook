@@ -48,7 +48,10 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   Entry? _entry;
   CountryTruckSheet? _sheet;
   bool _loading = true;
-  String? _activeName;
+  /// The ACTIVE INV — keyed by document number, NEVER the customer name
+  /// (two INVs can share a customer; Sir Kiddow, 2026-12-14: same-name
+  /// INVs were hidden but still counted).
+  String? _activeDocNo;
   final Set<String> _open = {};
 
   bool _scanArmed = false;
@@ -181,14 +184,19 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
 
   // ── Active customer (one at a time, top to bottom) ────────────────────
 
-  CountryLoadRow? get _activeRow {
+  String _rowDocNo(CountryLoadRow row) =>
+      row.invoices.isEmpty ? '' : row.invoices.first.documentNo;
+
+  CountryLoadRow? _rowForDocNo(String docNo) {
     final sheet = _sheet;
     if (sheet == null) return null;
     for (final r in sheet.rows) {
-      if (r.customerName == _activeName) return r;
+      if (_rowDocNo(r) == docNo) return r;
     }
     return null;
   }
+
+  CountryLoadRow? get _activeRow => _rowForDocNo(_activeDocNo ?? '');
 
   /// The active row is the next incomplete row in scan order. When the
   /// active row completes, focus auto-advances down the list.
@@ -198,13 +206,13 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     final active = _activeRow;
     if (active == null || active.isComplete) {
       final next = sheet.nextUp;
-      final name = next?.customerName;
-      if (name != _activeName) {
-        setState(() => _activeName = name);
-        if (announce && name != null && active != null && active.isComplete) {
-          final nextRow = next!;
+      final nextDocNo = next == null ? null : _rowDocNo(next);
+      if (nextDocNo != _activeDocNo) {
+        setState(() => _activeDocNo = nextDocNo);
+        if (announce && next != null && active != null && active.isComplete) {
+          final nextRow = next;
           _showBanner(
-            'Next up — ${nextRow.markNumber ?? ''} $name',
+            'Next up — ${nextRow.markNumber ?? ''} ${nextRow.customerName}',
             true,
           );
         }
@@ -215,24 +223,27 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   void _nextCustomer() {
     final sheet = _sheet;
     if (sheet == null) return;
-    final current = _activeName;
-    final names = [for (final r in sheet.rows) r.customerName];
-    final idx = current == null ? -1 : names.indexOf(current);
-    for (var i = idx + 1; i < names.length; i++) {
+    final idx = sheet.rows.indexWhere(
+      (r) => _rowDocNo(r) == _activeDocNo,
+    );
+    for (var i = idx + 1; i < sheet.rows.length; i++) {
       final r = sheet.rows[i];
       if (!r.isComplete) {
         AppHaptics.light();
-        setState(() => _activeName = r.customerName);
-        _showBanner('Now loading ${r.markNumber ?? ''} ${r.customerName}', true);
+        setState(() => _activeDocNo = _rowDocNo(r));
+        _showBanner(
+          'Now loading ${r.markNumber ?? ''} ${r.customerName}',
+          true,
+        );
         return;
       }
     }
     _showBanner('Sheet complete', true);
   }
 
-  void _setActive(String name) {
+  void _setActive(String docNo) {
     AppHaptics.light();
-    setState(() => _activeName = name);
+    setState(() => _activeDocNo = docNo);
   }
 
   // ── Row order (drag & drop + arrows; mark numbers never order) ────────
@@ -407,16 +418,18 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
 
     // ONE CUSTOMER AT A TIME: a tyre that belongs to a row we are not
     // currently loading gets a loud switch offer — never a silent load.
-    if (row.customerName != _activeName) {
+    if (_rowDocNo(row) != _activeDocNo) {
       if (slip.isLoaded) {
         await _promptUnload(slip, row, inv);
         return;
       }
       final switchTo = await _offerSwitch(row);
       if (switchTo != true || !mounted) return;
-      setState(() => _activeName = row.customerName);
-      _showBanner('Now loading ${row.markNumber ?? ''} ${row.customerName}',
-          true);
+      setState(() => _activeDocNo = _rowDocNo(row));
+      _showBanner(
+        'Now loading ${row.markNumber ?? ''} ${row.customerName}',
+        true,
+      );
     }
 
     if (slip.isLoaded) {
@@ -911,7 +924,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
   List<SlipTyre> _slipSuggestions(String query) {
     final q = query.trim();
     if (q.isEmpty) return const [];
-    final activeName = _activeRow?.customerName;
+    final activeDocNo = _activeDocNo;
     final active = <SlipTyre>[];
     final rest = <SlipTyre>[];
     for (final row in _sheet?.rows ?? const <CountryLoadRow>[]) {
@@ -919,7 +932,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
         for (final s in inv.slips) {
           final slip = s.slipNumber?.toString() ?? '';
           if (!slip.contains(q)) continue;
-          (row.customerName == activeName ? active : rest).add(s);
+          (_rowDocNo(row) == activeDocNo ? active : rest).add(s);
         }
       }
     }
@@ -1366,24 +1379,24 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
       itemBuilder: (context, index) {
         final row = sheet.rows[index];
         return _CountryRowCard(
-          key: ValueKey('country-row-${row.customerName}'),
+          key: ValueKey('country-row-${_rowDocNo(row)}'),
           index: index,
           row: row,
           rowCount: sheet.rows.length,
-          isActive: row.customerName == _activeName,
-          isOpen: _open.contains(row.customerName),
-          onDragStart: () => _setActive(row.customerName),
+          isActive: _rowDocNo(row) == _activeDocNo,
+          isOpen: _open.contains(_rowDocNo(row)),
+          onDragStart: () => _setActive(_rowDocNo(row)),
           onMoveUp: index > 0 ? () => _moveRow(index, index - 1) : null,
           onMoveDown: index < sheet.rows.length - 1
               ? () => _moveRow(index, index + 1)
               : null,
           onTap: () {
             AppHaptics.light();
-            _setActive(row.customerName);
+            _setActive(_rowDocNo(row));
             setState(() {
-              _open.contains(row.customerName)
-                  ? _open.remove(row.customerName)
-                  : _open.add(row.customerName);
+              _open.contains(_rowDocNo(row))
+                  ? _open.remove(_rowDocNo(row))
+                  : _open.add(_rowDocNo(row));
             });
           },
           onEditMark: () => _editMarkNumber(row),

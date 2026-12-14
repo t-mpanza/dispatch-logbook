@@ -256,6 +256,52 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
   Future<void> _assign(PlannedInvoice planned, String regRaw) async {
     final reg = regRaw.trim().toUpperCase();
     if (reg.isEmpty) return;
+
+    // Staging intelligence (Sir Kiddow, 2026-12-14): an INV already on
+    // ANOTHER truck must be flagged before a second dedication.
+    for (final e in _trucks) {
+      for (final t in e.loadingSheetTrips ?? const <LoadingSheetTrip>[]) {
+        if (t.isManual || t.reg == reg) continue;
+        final raw = t.countrySheetJson;
+        if (raw == null || raw.isEmpty) continue;
+        CountryTruckSheet? other;
+        try {
+          other = CountryTruckSheet.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+        } catch (_) {}
+        if (other == null) continue;
+        final has = other.rows.any(
+          (r) => r.invoices.any(
+            (i) => i.documentNo == planned.invoice.documentNo,
+          ),
+        );
+        if (has) {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('ALREADY ON ANOTHER TRUCK'),
+              content: Text(
+                '${planned.invoice.documentNo} is already on ${t.reg}.\n\n'
+                'Also dedicate it to $reg?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('CANCEL'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('ADD ANYWAY'),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true || !mounted) return;
+          break;
+        }
+      }
+    }
     final repo = context.read<EntryRepository>();
     final now = DateTime.now().millisecondsSinceEpoch;
 

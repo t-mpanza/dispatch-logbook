@@ -1,0 +1,47 @@
+name: Backend Canary
+
+# Every weekday morning BEFORE the yard starts (05:30 SAST), run the
+# live read-check. Failure emails theolusmpanza@gmail.com (Sir Kiddow,
+# 2026-12-14) so the backend being down is known before the first scan.
+on:
+  schedule:
+    - cron: '30 3 * * 1-5' # 05:30 SAST
+  workflow_dispatch:
+
+jobs:
+  canary:
+    name: Live backend read check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Codebase
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        working-directory: ./flutter_app
+        run: flutter pub get
+
+      - name: Run Canary
+        working-directory: ./flutter_app
+        run: flutter test test/canary/backend_canary_test.dart --dart-define=RUN_CANARY=true
+
+      - name: Email failure alert
+        if: failure()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.REPORT_SENDER_EMAIL }}
+          password: ${{ secrets.REPORT_SENDER_APP_PASSWORD }}
+          subject: 'Dispatch Diary — BACKEND CANARY FAILED'
+          to: theolusmpanza@gmail.com
+          from: Dispatch Diary Canary
+          body: >
+            The live backend read check failed this morning. The first
+            scans of the day will fail if this is not resolved. See the
+            workflow run for details.

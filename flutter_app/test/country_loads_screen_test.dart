@@ -375,6 +375,81 @@ void main() {
     });
   });
 
+  testWidgets('same-customer INVs both render — never hidden (per-INV keys)',
+      (tester) async {
+    await tester.runAsync(() async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final sheet = CountryTruckSheet(
+        reg: 'HW72JS',
+        rows: [
+          CountryLoadRow(customerName: 'EPS COURIERS SERVICES')
+            ..markNumber = '1'
+            ..invoices.add(
+              CountryInvoice(
+                documentNo: 'INV2392908',
+                customerName: 'EPS COURIERS SERVICES',
+                total: 2,
+                slips: [
+                  SlipTyre(uid: 'AAA', slipNumber: 101),
+                  SlipTyre(uid: 'BBB', slipNumber: 102),
+                ],
+              ),
+            ),
+          CountryLoadRow(customerName: 'EPS COURIERS SERVICES')
+            ..markNumber = '2'
+            ..invoices.add(
+              CountryInvoice(
+                documentNo: 'INV2393100',
+                customerName: 'EPS COURIERS SERVICES',
+                total: 1,
+                slips: [SlipTyre(uid: 'CCC', slipNumber: 201)],
+              ),
+            ),
+        ],
+      );
+      await DatabaseService.insertOrUpdateEntry(Entry(
+        id: 'country-same-customer',
+        title: 'COUNTRY · HW72JS',
+        tags: const ['country'],
+        notes: const [],
+        attachments: const [],
+        loadingSheetTrips: [
+          LoadingSheetTrip(
+            id: 'trip-same',
+            entryId: 'country-same-customer',
+            reg: 'HW72JS',
+            driverName: '',
+            tripId: 'COUNTRY',
+            quantityLoaded: 0,
+            targetQuantity: 3,
+            startTime: now,
+            createdAt: now,
+            countrySheetJson: jsonEncode(sheet.toJson()),
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+        dayKey: today,
+        monthKey: AppFormatters.monthKey(DateTime.now()),
+        yearKey: AppFormatters.yearKey(DateTime.now()),
+      ));
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(wrapTruck('country-same-customer'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tester.pump();
+
+      // BOTH INV numbers visible — the count includes both, and now
+      // both render (Sir Kiddow, 2026-12-14: same-name INVs were
+      // hidden while still counted).
+      expect(find.text('INV2392908'), findsOneWidget);
+      expect(find.text('INV2393100'), findsOneWidget);
+      expect(find.text('0/2'), findsOneWidget);
+      expect(find.text('0/1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('MANUAL in the country truck: count dialog + section',
       (tester) async {
     await tester.runAsync(() async {
