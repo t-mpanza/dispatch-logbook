@@ -212,6 +212,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
               setState(() => _pendingInvs.remove(inv));
               return;
             }
+            final enriched = await DispatchApi.enrichSlips(block.slips);
             setState(() {
               _fetched.add(
                 PlannedInvoice(
@@ -219,7 +220,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
                     documentNo: block.documentNo,
                     customerName: block.customerName,
                     total: block.total,
-                    slips: block.slips,
+                    slips: enriched,
                   ),
                 ),
               );

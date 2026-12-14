@@ -75,6 +75,22 @@ class SlipTyre {
   bool get isLoaded => (loaded ?? 0) == 1;
   bool get isRejectAccepted => (rejectAccepted ?? 0) == 1;
   bool get isDump => (dump ?? 0) == 1;
+
+  /// Merge the RICH per-tyre lookup's markers onto a delivery slip —
+  /// scrap/claim flags and any field the delivery slip lacks
+  /// (Sir Kiddow, 2026-12-14: the indicator must show BEFORE scanning,
+  /// so staging enriches every slip).
+  SlipTyre enrichWith(SlipTyre rich) {
+    return copyWith(
+      dump: dump ?? rich.dump,
+      job: job ?? rich.job,
+      rejectAccepted: rejectAccepted ?? rich.rejectAccepted,
+      serial: (serial == null || serial!.isEmpty) ? rich.serial : serial,
+      pattern: (pattern == null || pattern!.isEmpty) ? rich.pattern : pattern,
+      size: (size == null || size!.isEmpty) ? rich.size : size,
+      make: (make == null || make!.isEmpty) ? rich.make : make,
+    );
+  }
   bool get isOnRim => (onRim ?? 0) == 1;
   /// A CLAIM tyre — the backend `job` flag OR the visible-code
   /// convention `DUDCLA`/`DUDCLAIM` in serial/pattern/size (Sir Kiddow,

@@ -358,6 +358,35 @@ class DispatchApi {
     return DeliveryDocumentBlock.fromJson(dibt, block);
   }
 
+  /// Enrich delivery slips with the RICH per-tyre lookup (getSlipTyreWithUID
+  /// carries dump / job / reject_accepted that the delivery slip lacks).
+  /// Chunked concurrency, fully tolerant — a failed lookup keeps the
+  /// original slip (Sir Kiddow, 2026-12-14: scrap/claim must show before
+  /// scanning).
+  static Future<List<SlipTyre>> enrichSlips(List<SlipTyre> slips) async {
+    const chunkSize = 8;
+    final out = <SlipTyre>[];
+    for (var i = 0; i < slips.length; i += chunkSize) {
+      final end = (i + chunkSize > slips.length) ? slips.length : i + chunkSize;
+      final chunk = slips.sublist(i, end);
+      final results = await Future.wait([
+        for (final s in chunk)
+          () async {
+            final uid = s.uid;
+            if (uid == null || uid.isEmpty) return s;
+            try {
+              final rich = await fetchTyreByUid(uid);
+              return rich == null ? s : s.enrichWith(rich);
+            } catch (_) {
+              return s;
+            }
+          }(),
+      ]);
+      out.addAll(results);
+    }
+    return out;
+  }
+
   // ── Dispatch board ─────────────────────────────────────────────────────────
 
   /// The backend's `times!` input: an object with epoch-second bounds.

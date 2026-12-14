@@ -206,7 +206,7 @@ void main() {
       expect(find.text('2608E105'), findsOneWidget);
       // SLIP NUMBER is the #1 line (Sir Kiddow, 2026-12-11); size ·
       // make · pattern sits under it.
-      expect(find.text('GOOD YEAR · M90L'), findsOneWidget);
+      expect(find.text('M90L · GOOD YEAR'), findsOneWidget);
       // Reject tyre carries the SCRAP flag on the block (Sir Kiddow,
       // 2026-12-14: no block assumes a tyre is clean).
       expect(find.text('SCRAP'), findsOneWidget);
@@ -237,6 +237,30 @@ void main() {
       // The number may remain only as a historical RECENT chip.
       expect(find.text('REMOVE DOCUMENT'), findsNothing);
       expect(find.textContaining('No documents staged'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('manual field suggests on the LAST 4 DIGITS — unscanned first',
+      (tester) async {
+    await tester.runAsync(() async {
+      await pumpScreen(tester, docs: [dibtDoc()]);
+      await tester.tap(find.text('DIBT0179154').last);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      // The last 4 digits of 96962259 — no full slip number.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'TYPE SLIP NUMBER — NO TAG?'),
+        '2259',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      // The unscanned tyre (96962259) is suggested; the scanned one
+      // (98962056) does not match the suffix.
+      expect(find.textContaining('96962259 ·'), findsWidgets);
+      expect(find.textContaining('98962056 ·'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

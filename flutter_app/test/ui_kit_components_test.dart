@@ -65,7 +65,7 @@ void main() {
         (tester) async {
       await tester.pumpWidget(wrap(TyreBlock(tyre: tyre)));
       expect(find.text('96975621'), findsOneWidget);
-      expect(find.text('295/80R22.5 · AEOLUS · M90L'), findsOneWidget);
+      expect(find.text('295/80R22.5 · M90L · AEOLUS'), findsOneWidget);
       expect(find.text('2608E105'), findsOneWidget);
       expect(find.byIcon(Icons.radio_button_unchecked_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);

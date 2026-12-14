@@ -906,8 +906,8 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
 
   /// Smart suggestions as you type — the first matching slips from the
   /// CURRENT customer being loaded come first, then the rest of the
-  /// truck (Sir Kiddow, 2026-12-08). UNSCANNED tyres rank first within
-  /// each group (2026-12-10).
+  /// truck (Sir Kiddow, 2026-12-08). Optimized for the LAST DIGITS
+  /// (suffix match first) and UNSCANNED first (2026-12-14).
   List<SlipTyre> _slipSuggestions(String query) {
     final q = query.trim();
     if (q.isEmpty) return const [];
@@ -926,8 +926,10 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
     int rank(SlipTyre s) {
       var r = 0;
       if (s.isLoaded) r += 10; // scanned sink below unscanned
-      if (s.slipNumber?.toString().startsWith(q) ?? false) return r;
-      return r + 1;
+      final slip = s.slipNumber?.toString() ?? '';
+      if (slip.endsWith(q)) return r;
+      if (slip.startsWith(q)) return r + 1;
+      return r + 2;
     }
 
     active.sort((a, b) => rank(a).compareTo(rank(b)));

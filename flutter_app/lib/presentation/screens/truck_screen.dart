@@ -468,11 +468,14 @@ class _TruckScreenState extends State<TruckScreen>
               : '',
           dibt: stream == DocumentStream.dibt ? documentNo : '',
         );
+        final slips = block == null
+            ? const <SlipTyre>[]
+            : await DispatchApi.enrichSlips(block.slips);
         staged.add(StagedDoc(
           stream: stream,
           documentNo: documentNo,
           customer: block?.customerName,
-          slips: block?.slips ?? const [],
+          slips: slips,
         ));
         _recent.insert(0, documentNo);
         results.add(_StageResult(
@@ -1585,9 +1588,9 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   /// Slip-number autocomplete: while typing in the manual entry field,
-  /// suggest matching slips from THIS truck's documents (prefix on slip
-  /// number, then serial) — no more typing the full number (Sir Kiddow,
-  /// 2026-12-07). UNSCANNED tyres rank first (2026-12-10).
+  /// suggest matching slips from THIS truck's documents — optimized for
+  /// the LAST DIGITS (suffix match first), UNSCANNED tyres first
+  /// (Sir Kiddow, 2026-12-14).
   List<SlipTyre> _slipSuggestions() {
     final q = _slipController.text.trim();
     if (q.isEmpty) return const [];
@@ -1596,12 +1599,23 @@ class _TruckScreenState extends State<TruckScreen>
     for (final doc in _docs.where((d) => !d.isIbt)) {
       for (final sl in doc.slips) {
         final slip = sl.slipNumber?.toString() ?? '';
-        if (slip.startsWith(q) ||
-            (sl.serial ?? '').toUpperCase().startsWith(q.toUpperCase())) {
+        final serial = (sl.serial ?? '').toUpperCase();
+        if (slip.endsWith(q) ||
+            slip.startsWith(q) ||
+            serial.endsWith(q.toUpperCase()) ||
+            serial.startsWith(q.toUpperCase())) {
           (sl.isLoaded ? scanned : unscanned).add(sl);
         }
       }
     }
+    int rank(SlipTyre t) {
+      final slip = t.slipNumber?.toString() ?? '';
+      if (slip.endsWith(q)) return 0;
+      if (slip.startsWith(q)) return 1;
+      return 2;
+    }
+    unscanned.sort((a, b) => rank(a).compareTo(rank(b)));
+    scanned.sort((a, b) => rank(a).compareTo(rank(b)));
     return [...unscanned, ...scanned].take(5).toList();
   }
 
@@ -1890,7 +1904,9 @@ class _TruckScreenState extends State<TruckScreen>
     final matching = [
       for (final s in doc.slips)
         if (filter.isEmpty ||
+            s.slipNumber.toString().endsWith(filter) ||
             s.slipNumber.toString().contains(filter) ||
+            (s.serial ?? '').toLowerCase().endsWith(filter) ||
             (s.serial ?? '').toLowerCase().contains(filter) ||
             (s.pattern ?? '').toLowerCase().contains(filter) ||
             (s.make ?? '').toLowerCase().contains(filter) ||
@@ -1898,16 +1914,18 @@ class _TruckScreenState extends State<TruckScreen>
           s,
     ];
     // Smarter search: UNSCANNED tyres first (you're hunting the next one
-    // to scan — Sir Kiddow, 2026-12-10), then exact slip matches, then
-    // prefix matches, then the rest.
+    // to scan — Sir Kiddow, 2026-12-10), then EXACT, then the LAST
+    // DIGITS (suffix — 2026-12-14: the search is optimized for the last
+    // 4 digits), then prefix, then the rest.
     final slips = [...matching]..sort((a, b) {
       int rank(SlipTyre t) {
         final slip = t.slipNumber.toString();
         var r = 0;
         if (t.isLoaded) r += 10; // scanned tyres sink to the bottom
         if (slip == filter) return r;
-        if (slip.startsWith(filter)) return r + 1;
-        return r + 2;
+        if (slip.endsWith(filter)) return r + 1;
+        if (slip.startsWith(filter)) return r + 2;
+        return r + 3;
       }
       return rank(a).compareTo(rank(b));
     });

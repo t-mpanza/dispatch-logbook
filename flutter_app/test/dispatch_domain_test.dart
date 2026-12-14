@@ -51,6 +51,26 @@ void main() {
     });
   });
 
+  test('enrichWith carries rich markers onto a delivery slip', () {
+    final base = SlipTyre(uid: 'AAA', slipNumber: 1, serial: '2608E105');
+    final rich = SlipTyre(
+      uid: 'AAA',
+      slipNumber: 1,
+      dump: 1,
+      job: 'CLAIM',
+      rejectAccepted: 2,
+      serial: 'IGNORED',
+    );
+    final merged = base.enrichWith(rich);
+    expect(merged.dump, 1);
+    expect(merged.job, 'CLAIM');
+    expect(merged.rejectAccepted, 2);
+    // The base's own serial wins — enrichment never overwrites.
+    expect(merged.serial, '2608E105');
+    expect(merged.isScrap, isTrue);
+    expect(merged.isClaim, isTrue);
+  });
+
   group('ScrapMarker', () {
     test('DUD codes anywhere count', () {
       expect(ScrapMarker.hasDudCode(['X', 'DUD-77']), isTrue);

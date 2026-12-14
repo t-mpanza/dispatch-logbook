@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-037 · 2026-12-14 · main agent · v4.3.3 — cards show EVERYTHING, enrichment at stage time, last-4 search
+- Did (Sir Kiddow, big mad — three defects, all fixed): (1) THE CARD OBFUSCATION: TyreBlock was squeezing the slip number behind chips and truncating — now Line 1 = FULL slip number in a Wrap (chips never shorten it) + SCRAP/CLAIM chips, Line 2 = size · pattern · make, Line 3 = serial. Everything visible. (2) FLAGS ONLY AFTER SCAN: scrap/claim indicators appeared only after a scan because the rich markers (dump/job/reject_accepted) live on the per-tyre lookup, not the delivery slip. Staging now ENRICHES every slip at fetch time (chunked, tolerant — DispatchApi.enrichSlips + SlipTyre.enrichWith), so the flags show BEFORE any scan, in truck and country alike. (3) SEARCH: section search + manual suggestions (truck and country) now match the LAST DIGITS — suffix matches rank above prefix/contains, and unscanned tyres always rank first.
+- Evidence: 289 default tests green (suffix-suggestion test, enrichWith marker-merge test, full-card assertions); analyze clean.
+- Next: CI + release verification (v4.3.3).
+
 ### S-036 · 2026-12-14 · main agent · v4.3.2 — SCRAP/CLAIM flags on every tyre block
 - Did (Sir Kiddow: "all tyres are assumed to be clean tyres"): TyreBlock now carries built-in SCRAP and CLAIM chips (red/amber) — visible in the truck grid, country lists, MANUAL blocks (all three screens), and the entry-detail documents. Semantics fixed per the yard's codes: DUD == scrap; DUDCLA/DUDCLAIM (dudclaim/dudcla) == CLAIM — claims are EXCLUDED from scrap detection (a claim is not a scrap). The job=='CLAIM' flag still counts. Scans enrich the persisted block with the rich lookup's dump/job/rejectAccepted so flags survive on the block. LIVE-VERIFIED: the delivery slip schema carries dump + visible codes (serial/pattern/size), so scrap AND claim are determinable inside documents without extra fetches.
 - Evidence: 287 default tests green (SCRAP/CLAIM badge tests, DUDCLA-not-scrap semantics, truck SCRAP flag); analyze clean.
