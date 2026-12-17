@@ -13,6 +13,7 @@ import '../../data/models/loading_sheet_trip.dart';
 import '../../data/models/note_block.dart';
 import '../../data/models/trip.dart';
 import 'stocks_entry_detail_screen.dart';
+import 'truck_screen.dart';
 import '../../data/services/audio_service.dart';
 import '../../data/repositories/entry_repository.dart';
 import '../../dispatch/domain/manifest_codec.dart';
@@ -619,6 +620,54 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                             repo.saveEntry(updatedEntry);
                             _triggerSavedIndicator();
                           },
+                        ),
+                        // Custom entries get document staging too — open
+                        // the truck for INV / DIBT / IBT / MANUAL
+                        // (Sir Kiddow, 2026-12-17).
+                        Container(
+                          margin: const EdgeInsets.only(top: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: GlassDecorations.glassCard(
+                            context: context,
+                            borderRadius: 16,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  manifestDocs.isNotEmpty || hasIbt
+                                      ? 'Documents are staged on this entry. '
+                                          'Open the truck to add more or scan.'
+                                      : 'No documents staged yet. Open the '
+                                          'truck to stage INV / DIBT / IBT.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color:
+                                        AppColors.dynamicTextMuted(context),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              FilledButton.icon(
+                                onPressed: () {
+                                  AppHaptics.light();
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => TruckScreen(
+                                        entryId: currentEntry.id,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.local_shipping_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('STAGE'),
+                              ),
+                            ],
+                          ),
                         ),
                         if (hasIbt) ...[
                           const SizedBox(height: 12),

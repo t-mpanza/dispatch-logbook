@@ -514,23 +514,28 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
         uid: tyre.uid!,
         registration: (trip?.reg ?? '').trim(),
         personnelId: operatorId,
-        documentNo: null,
+        documentNo: 'MANUAL',
         screen: 'stocks_manual',
       );
-    } on ScanCommitException {
+    } on ScanCommitException catch (e) {
       ScanSounds.error();
       AppHaptics.error();
-      _showBanner('Connection failed — try again', false);
+      _showBanner(
+        e.message.length > 90
+            ? 'MANUAL — ${e.message.substring(0, 90)}…'
+            : 'MANUAL — ${e.message}',
+        false,
+      );
       return;
     }
 
     switch (result) {
       case ScanCommitSuccess():
-      case ScanCommitDuplicate():
         final updated = ManifestDoc(
           stream: 'manual',
           documentNo: 'MANUAL',
           target: manual.target,
+          active: manual.active,
           slips: [
             ...manual.slips,
             tyre.copyWith(loaded: 1),
@@ -546,6 +551,15 @@ class _StocksEntryDetailScreenState extends State<StocksEntryDetailScreen>
               ? 'MANUAL COMPLETE — $count/${updated.target}'
               : 'MANUAL — $count/${updated.target}',
           true,
+        );
+      // MANUAL works exactly like SCRAPS (Sir Kiddow, 2026-12-17).
+      case ScanCommitDuplicate(:final name, :final scanTime):
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'Previously loaded by ${name ?? 'someone'}'
+          '${scanTime != null ? ' on $scanTime' : ''}',
+          false,
         );
       case ScanCommitRejected():
         ScanSounds.error();

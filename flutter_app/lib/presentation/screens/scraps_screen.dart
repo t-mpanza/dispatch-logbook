@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -18,8 +17,10 @@ import '../../data/repositories/settings_repository.dart';
 import '../../dispatch/dispatch_api.dart';
 import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
+import '../../dispatch/domain/manifest_codec.dart';
 import '../../dispatch/models/slip_tyre.dart';
 import '../widgets/number_pad.dart';
+import '../widgets/tyre_block.dart';
 import '../widgets/ui_kit.dart';
 
 /// THE scrap run-out screen — dedicated, not the generic counter.
@@ -42,7 +43,6 @@ class _ScrapsScreenState extends State<ScrapsScreen>
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _regController = TextEditingController();
   final TextEditingController _driverController = TextEditingController();
-  final TextEditingController _uidController = TextEditingController();
 
   final NfcScanService _nfc = NfcScanService();
   StreamSubscription<String>? _scanSub;
@@ -65,6 +65,19 @@ class _ScrapsScreenState extends State<ScrapsScreen>
 
   Entry? _cachedEntry;
   bool _loaded = false;
+
+  /// The blended tally — real scanned tyres AND untagged units — every
+  /// unit its own block, offloadable (Sir Kiddow, 2026-12-17: scraps
+  /// works like MANUAL).
+  final List<SlipTyre> _blocks = [];
+
+  List<SlipTyre> get _scannedBlocks => [
+    for (final b in _blocks)
+      if (!(b.uid ?? '').startsWith('untagged:')) b,
+  ];
+
+  int get _untaggedCount =>
+      _blocks.where((b) => (b.uid ?? '').startsWith('untagged:')).length;
 
   @override
   void initState() {
@@ -98,7 +111,6 @@ class _ScrapsScreenState extends State<ScrapsScreen>
     _titleController.dispose();
     _regController.dispose();
     _driverController.dispose();
-    _uidController.dispose();
     super.dispose();
   }
 
@@ -106,6 +118,19 @@ class _ScrapsScreenState extends State<ScrapsScreen>
     final repo = context.read<EntryRepository>();
     final entry = await repo.getEntryById(widget.entryId);
     if (!mounted) return;
+    if (entry != null) {
+      final trip = _primaryTrip(entry);
+      final raw = trip?.manifestJson;
+      if (raw != null && raw.isNotEmpty) {
+        for (final doc in ManifestCodec.decode(raw)) {
+          if (doc.stream == 'scraps') {
+            _blocks
+              ..clear()
+              ..addAll(doc.slips);
+          }
+        }
+      }
+    }
     setState(() {
       _cachedEntry = entry;
       _loaded = true;
@@ -137,7 +162,7 @@ class _ScrapsScreenState extends State<ScrapsScreen>
   /// Every counter change is mirrored onto the SCRAPS sheet row so the
   /// Sheet/Today totals and the reg/driver stay truthful.
   Entry _withSyncedSheetTrip(Entry entry, List<Trip> trips) {
-    final total = trips.fold<int>(0, (s, t) => s + t.count + (t.rejected ?? 0));
+    final total = _blocks.length;
     final now = DateTime.now().millisecondsSinceEpoch;
     final current = [...?entry.loadingSheetTrips];
     final idx = current.indexWhere((t) => !t.isManual);
@@ -159,6 +184,9 @@ class _ScrapsScreenState extends State<ScrapsScreen>
       driverName: _driverController.text.trim(),
       tripId: 'SCRAPS',
       quantityLoaded: total,
+      manifestJson: ManifestCodec.encode([
+        ManifestDoc(stream: 'scraps', documentNo: 'SCRAPS', slips: _blocks),
+      ]),
       startTime: trip.startTime ?? now,
       finishTime: total > 0 ? now : trip.finishTime,
     );
@@ -309,7 +337,7 @@ class _ScrapsScreenState extends State<ScrapsScreen>
 
       switch (result) {
         case ScanCommitSuccess():
-          await _countScan(entry, tyre.uid!);
+          await _countScan(entry, tyre);
         case ScanCommitDuplicate(:final name, :final scanTime):
           ScanSounds.error();
           AppHaptics.error();
@@ -335,48 +363,76 @@ class _ScrapsScreenState extends State<ScrapsScreen>
     }
   }
 
-  /// Count one confirmed scan (commit response or read-back).
-  Future<void> _countScan(Entry entry, String uid) async {
-    _sessionUids.add(uid);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final trips = [
-      ...?entry.trips,
-      Trip(id: IdGenerator.generate(), count: 1, createdAt: now),
-    ];
-    await _saveEntry(_withSyncedSheetTrip(entry, trips));
+  /// Count one confirmed scan — the tyre appends as a BLOCK with its
+  /// full info (slip, make, size, pattern, serial — never the uid),
+  /// exactly like MANUAL (Sir Kiddow, 2026-12-17).
+  Future<void> _countScan(Entry entry, SlipTyre tyre) async {
+    _sessionUids.add(tyre.uid!);
+    _blocks.add(tyre.copyWith(loaded: 1));
+    await _saveEntry(_withSyncedSheetTrip(entry, entry.trips ?? []));
     ScanSounds.success();
     AppHaptics.success();
-    _showBanner('LOADED — SCRAPS · ${_total(trips)} so far', true);
+    _showBanner('LOADED — SCRAPS · ${_blocks.length} so far', true);
   }
-
-  Future<void> _submitTypedUid() async {
-    final uid = _uidController.text.trim().toUpperCase();
-    if (uid.isEmpty || uid.length != 14) {
-      ScanSounds.error();
-      AppHaptics.error();
-      _showBanner('UID must be 14 hex characters', false);
-      return;
-    }
-    await _handleScan(uid);
-    _uidController.clear();
-  }
-
-  int _total(List<Trip>? trips) =>
-      (trips ?? const []).fold<int>(0, (s, t) => s + t.count + (t.rejected ?? 0));
 
   Future<void> _removeOne() async {
-    final repo = context.read<EntryRepository>();
-    final entry = _cachedEntry ?? await repo.getEntryById(widget.entryId);
-    final trips = [...?entry?.trips];
-    if (trips.isEmpty) {
+    if (_blocks.isEmpty) {
       AppHaptics.error();
       _showBanner('Nothing to remove', false);
       return;
     }
     AppHaptics.medium();
-    trips.removeLast();
-    await _saveEntry(_withSyncedSheetTrip(entry!, trips));
-    _showBanner('Removed one — ${_total(trips)} so far', true);
+    await _offloadBlock(_blocks.last);
+  }
+
+  /// Offload one block — a scanned tyre commits loaded:0 under SCRAPS;
+  /// an untagged unit simply leaves the tally (Sir Kiddow, 2026-12-17).
+  Future<void> _offloadBlock(SlipTyre block) async {
+    final repo = context.read<EntryRepository>();
+    final entry = _cachedEntry ?? await repo.getEntryById(widget.entryId);
+    if (entry == null || !mounted) return;
+    final uid = block.uid ?? '';
+    if (uid.startsWith('untagged:')) {
+      setState(() => _blocks.remove(block));
+      await _saveEntry(_withSyncedSheetTrip(entry, entry.trips ?? []));
+      ScanSounds.success();
+      AppHaptics.success();
+      _showBanner('Untagged unit removed — ${_blocks.length} so far', true);
+      return;
+    }
+    final operatorId = await _resolveOperator();
+    if (operatorId == null) {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Operator not found', false);
+      return;
+    }
+    try {
+      final result = await IbtScanApi.commitScan(
+        uid: uid,
+        registration: _regController.text.trim().toUpperCase(),
+        personnelId: operatorId,
+        documentNo: 'SCRAPS',
+        loaded: 0,
+        screen: 'scraps',
+      );
+      if (result is! ScanCommitSuccess) {
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner('Offload failed — try again', false);
+        return;
+      }
+    } on ScanCommitException {
+      ScanSounds.error();
+      AppHaptics.error();
+      _showBanner('Offload failed — connection', false);
+      return;
+    }
+    setState(() => _blocks.remove(block));
+    await _saveEntry(_withSyncedSheetTrip(entry, entry.trips ?? []));
+    ScanSounds.success();
+    AppHaptics.success();
+    _showBanner('OFFLOADED — ${_blocks.length} so far', true);
   }
 
   /// Manual +1 — the tag-less tyre path (dual system).
@@ -401,21 +457,25 @@ class _ScrapsScreenState extends State<ScrapsScreen>
     final repo = context.read<EntryRepository>();
     final entry = _cachedEntry ?? await repo.getEntryById(widget.entryId);
     if (entry == null) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final trips = [
-      ...?entry.trips,
-      Trip(id: IdGenerator.generate(), count: count, createdAt: now),
-    ];
-    await _saveEntry(_withSyncedSheetTrip(entry, trips));
+    // Untagged dump tyres — one sentinel block per unit, offloadable
+    // (Sir Kiddow, 2026-12-17: no satisficing — full tally, per unit).
+    for (var i = 0; i < count; i++) {
+      _blocks.add(SlipTyre(
+        uid: 'untagged:${DateTime.now().microsecondsSinceEpoch}:$i',
+        serial: 'UNTAGGED',
+        loaded: 1,
+      ));
+    }
+    await _saveEntry(_withSyncedSheetTrip(entry, entry.trips ?? []));
     ScanSounds.success();
     AppHaptics.success();
-    _showBanner('Added $count — ${_total(trips)} so far', true);
+    _showBanner('Added $count — ${_blocks.length} so far', true);
   }
 
   @override
   Widget build(BuildContext context) {
     final entry = _cachedEntry;
-    final total = _total(entry?.trips);
+    final total = _blocks.length;
 
     return Scaffold(
       appBar: AppBar(
@@ -589,9 +649,10 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                 ),
                 const SizedBox(height: 18),
 
-                // ── Log ──
+                // THE BLOCK TALLY (Sir Kiddow, 2026-12-17): scraps works like MANUAL —
+                // scanned blocks + untagged units, each offloadable.
                 Text(
-                  'SCAN LOG · ${(entry?.trips ?? const []).length}',
+                  'BLOCKS · ${_blocks.length}',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -600,7 +661,7 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                   ),
                 ),
                 const SizedBox(height: 8),
-                if ((entry?.trips ?? const []).isEmpty)
+                if (_blocks.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),
                     child: Text(
@@ -612,61 +673,67 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                       ),
                     ),
                   )
-                else
-                  for (final t in (entry!.trips ?? const []).reversed)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.error.withValues(alpha: 0.08),
-                        borderRadius: AppSpacing.radiusInner,
-                        border: Border.all(
-                          color: AppColors.error.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.delete_outline_rounded,
-                            size: 14,
-                            color: AppColors.error,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              '+${t.count + (t.rejected ?? 0)} · '
-                              '${DateTime.fromMillisecondsSinceEpoch(t.createdAt).hour.toString().padLeft(2, '0')}:'
-                              '${DateTime.fromMillisecondsSinceEpoch(t.createdAt).minute.toString().padLeft(2, '0')}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                fontFamily: 'monospace',
-                                color: AppColors.dynamicTextPrimary(context),
-                              ),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () async {
-                              AppHaptics.medium();
-                              final trips = [...?entry.trips]
-                                ..remove(t);
-                              await _saveEntry(
-                                _withSyncedSheetTrip(entry, trips),
-                              );
-                            },
-                            child: const Icon(
-                              Icons.undo_rounded,
-                              size: 16,
-                              color: AppColors.warning,
-                            ),
-                          ),
-                        ],
+                else ...[
+                  for (final b in _scannedBlocks.reversed)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: TyreBlock(
+                        tyre: b,
+                        loaded: true,
+                        onTap: () => _offloadBlock(b),
                       ),
                     ),
-              ],
+                  if (_untaggedCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.error.withValues(alpha: 0.08),
+                          borderRadius: AppSpacing.radiusInner,
+                          border: Border.all(
+                            color: AppColors.error.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 16,
+                              color: AppColors.error,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'UNTAGGED ×$_untaggedCount',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () => _offloadBlock(
+                                _blocks.firstWhere(
+                                  (b) =>
+                                      (b.uid ?? '').startsWith('untagged:'),
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.undo_rounded,
+                                size: 16,
+                                color: AppColors.warning,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+],
             ),
     );
   }
@@ -738,47 +805,6 @@ class _ScrapsScreenState extends State<ScrapsScreen>
                       : () => _armScan(),
                   child: Text(_scanArmed ? 'Stop' : 'Arm'),
                 ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _uidController,
-                  textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp('[0-9A-Fa-f]')),
-                    LengthLimitingTextInputFormatter(14),
-                  ],
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    fontFamily: 'monospace',
-                    letterSpacing: 2,
-                    color: AppColors.dynamicTextPrimary(context),
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'TYPE UID (14-HEX) — NO NFC?',
-                    hintStyle: TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.dynamicTextMuted(context),
-                      letterSpacing: 1,
-                    ),
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  onSubmitted: (_) => _submitTypedUid(),
-                ),
-              ),
-              TextButton(
-                onPressed: _scanBusy ? null : _submitTypedUid,
-                child: const Text('Scan'),
-              ),
             ],
           ),
         ],

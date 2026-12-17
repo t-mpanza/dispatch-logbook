@@ -106,6 +106,7 @@ class _TruckScreenState extends State<TruckScreen>
   final List<_DocRow> _docRows = [_DocRow()];
   List<StagedDoc> _docs = [];
   final Set<String> _open = {};
+  bool _stageOpen = true;
   final Map<String, String> _filters = {};
   final List<String> _recent = [];
   final List<_StageResult> _results = [];
@@ -137,6 +138,9 @@ class _TruckScreenState extends State<TruckScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _docs = List.of(widget.initialDocs);
+    // Staging collapses once documents exist — the docs get the screen
+    // (Sir Kiddow, 2026-12-17).
+    _stageOpen = _docs.isEmpty;
     for (final d in _docs) {
       _recent.add(d.documentNo);
     }
@@ -368,6 +372,9 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   // ── Banner ────────────────────────────────────────────────────────────
+
+  String _shortError(String message) =>
+      message.length > 90 ? '${message.substring(0, 90)}…' : message;
 
   void _showBanner(String message, bool ok) {
     if (!mounted) return;
@@ -724,26 +731,35 @@ class _TruckScreenState extends State<TruckScreen>
     if (manualOn != null) {
       for (final doc in _docs.where((d) => !d.isIbt && !d.isManual)) {
         if (doc.slips.any((s) => s.uid == uid)) {
+          // CAUTION TO SWITCH (Sir Kiddow, 2026-12-17): the tyre is on a
+          // staged doc while MANUAL is ON — offer to switch MANUAL off
+          // and load it into its document.
+          ScanSounds.error();
+          AppHaptics.error();
+          final switchOff = await _offerSwitchManualOff(doc);
+          if (switchOff != true || !mounted) return;
+          setState(() => manualOn.manualActive = false);
+          unawaited(_persist());
+          _showBanner('MANUAL OFF', true);
+          // Fall through — the membership routing below loads the tyre
+          // into its document normally.
+          break;
+        }
+      }
+      if (manualOn.manualActive) {
+        if (manualOn.slips.length >= (manualOn.target ?? 0)) {
           ScanSounds.error();
           AppHaptics.error();
           _showBanner(
-            'On ${doc.documentNo} — MANUAL is ON, switch it off',
+            'MANUAL complete — ${manualOn.slips.length}/${manualOn.target}',
             false,
           );
           return;
         }
-      }
-      if (manualOn.slips.length >= (manualOn.target ?? 0)) {
-        ScanSounds.error();
-        AppHaptics.error();
-        _showBanner(
-          'MANUAL complete — ${manualOn.slips.length}/${manualOn.target}',
-          false,
-        );
+        await _commitManual(tyre, manualOn, operatorId);
         return;
       }
-      await _commitManual(tyre, manualOn, operatorId);
-      return;
+      // MANUAL was just switched OFF — fall through to normal routing.
     }
 
     // Membership routing — invoices/DIBTs first (exact uid), then IBT
@@ -776,9 +792,35 @@ class _TruckScreenState extends State<TruckScreen>
     _showBanner('Not on this truck', false);
   }
 
-  /// Commit a MANUAL scan — document_no is SKIPPED (nullable on the live
-  /// input, introspected 2026-12-10). The backend records the tyre like
-  /// every other scan.
+  /// The caution-to-switch: the scanned tyre belongs to a staged doc
+  /// while MANUAL is ON (Sir Kiddow, 2026-12-17).
+  Future<bool> _offerSwitchManualOff(StagedDoc doc) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('ON A DOCUMENT'),
+        content: Text(
+          'This tyre is on ${doc.documentNo} — MANUAL is ON.\n\n'
+          'Switch MANUAL off and load it into its document?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('KEEP MANUAL ON'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SWITCH OFF'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  /// Commit a MANUAL scan — document_no is 'MANUAL' (the resolver
+  /// rejects null — Sir Kiddow, 2026-12-17). MANUAL works exactly like
+  /// SCRAPS: accept anything not in a staged document.
   Future<void> _commitManual(
     SlipTyre tyre,
     StagedDoc manual,
@@ -791,19 +833,18 @@ class _TruckScreenState extends State<TruckScreen>
         uid: uid,
         registration: _reg,
         personnelId: operatorId,
-        documentNo: null,
+        documentNo: 'MANUAL',
         screen: 'truck_manual',
       );
-    } on ScanCommitException {
+    } on ScanCommitException catch (e) {
       ScanSounds.error();
       AppHaptics.error();
-      _showBanner('Connection failed — try again', false);
+      _showBanner(_shortError('MANUAL — ${e.message}'), false);
       return;
     }
     final count = manual.slips.length + 1;
     switch (result) {
       case ScanCommitSuccess():
-      case ScanCommitDuplicate():
         if (manual.slips.any((s) => s.uid == uid)) {
           ScanSounds.error();
           AppHaptics.error();
@@ -823,6 +864,16 @@ class _TruckScreenState extends State<TruckScreen>
           true,
         );
         unawaited(_persist());
+      // MANUAL works exactly like SCRAPS (Sir Kiddow, 2026-12-17): a
+      // duplicate is an error with the loader's name, never an append.
+      case ScanCommitDuplicate(:final name, :final scanTime):
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'Previously loaded by ${name ?? 'someone'}'
+          '${scanTime != null ? ' on $scanTime' : ''}',
+          false,
+        );
       case ScanCommitRejected():
         ScanSounds.error();
         AppHaptics.error();
@@ -975,9 +1026,9 @@ class _TruckScreenState extends State<TruckScreen>
         uid: tyre.uid!,
         registration: _reg,
         personnelId: operatorId,
-        // MANUAL tyres commit without a document number (nullable on
-        // the live input — introspected 2026-12-10).
-        documentNo: doc.isManual ? null : doc.documentNo,
+        // MANUAL tyres commit under the MANUAL document number — the
+        // resolver rejects a null document_no (Sir Kiddow, 2026-12-17).
+        documentNo: doc.isManual ? 'MANUAL' : doc.documentNo,
         loaded: 0,
         screen: 'truck_screen',
       );
@@ -1167,6 +1218,8 @@ class _TruckScreenState extends State<TruckScreen>
   }
 
   Widget _stageCard(BuildContext context) {
+    final (loaded, total, _) = _truckTotals();
+    final stageOpen = _stageOpen;
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -1177,12 +1230,44 @@ class _TruckScreenState extends State<TruckScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('STAGE DOCUMENTS',
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.2,
-                  color: AppColors.dynamicTextMuted(context))),
+          // Collapsible header — staging must never hog the screen once
+          // documents exist (Sir Kiddow, 2026-12-17).
+          GestureDetector(
+            onTap: () {
+              AppHaptics.light();
+              setState(() => _stageOpen = !_stageOpen);
+            },
+            child: Row(
+              children: [
+                Text('STAGE DOCUMENTS',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.2,
+                        color: AppColors.dynamicTextMuted(context))),
+                const Spacer(),
+                if (_docs.isNotEmpty)
+                  Text(
+                    '${_docs.length} docs · $loaded/$total',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      fontFamily: 'monospace',
+                      color: AppColors.dynamicTextSecondary(context),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Icon(
+                  stageOpen
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  size: 20,
+                  color: AppColors.dynamicTextMuted(context),
+                ),
+              ],
+            ),
+          ),
+          if (stageOpen) ...[
           const SizedBox(height: 8),
           for (var i = 0; i < _docRows.length; i++) ...[
             _docRow(context, i),
@@ -1280,6 +1365,7 @@ class _TruckScreenState extends State<TruckScreen>
               ),
             ],
           ),
+          ],
         ],
       ),
     );

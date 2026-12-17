@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -96,16 +98,29 @@ void main() {
     });
   });
 
-  testWidgets('remove one adjusts the count via the sheet-synced entry',
+  testWidgets('remove one adjusts the block tally (untagged units)',
       (WidgetTester tester) async {
     await tester.runAsync(() async {
       final seeded = await seedScrapsEntry();
-      // Pre-populate two counted trips.
+      // Pre-populate TWO untagged units as blocks — the blended tally
+      // (Sir Kiddow, 2026-12-17: scraps works like MANUAL).
       final repo = EntryRepository();
+      final trip = seeded.loadingSheetTrips!.first;
       final entry = seeded.copyWith(
-        trips: [
-          Trip(id: 't1', count: 1, createdAt: 1),
-          Trip(id: 't2', count: 1, createdAt: 2),
+        loadingSheetTrips: [
+          trip.copyWith(
+            manifestJson: jsonEncode([
+              {
+                'stream': 'scraps',
+                'documentNo': 'SCRAPS',
+                'slips': [
+                  {'uid': 'untagged:1', 'serial': 'UNTAGGED', 'loaded': 1},
+                  {'uid': 'untagged:2', 'serial': 'UNTAGGED', 'loaded': 1},
+                ],
+              },
+            ]),
+            quantityLoaded: 2,
+          ),
         ],
       );
       await DatabaseService.insertOrUpdateEntry(entry);
@@ -115,12 +130,14 @@ void main() {
       await settle(tester);
 
       expect(find.text('2'), findsOneWidget); // hero count
+      expect(find.text('UNTAGGED ×2'), findsOneWidget);
 
       await tester.tap(find.text('REMOVE ONE'));
       await Future<void>.delayed(const Duration(milliseconds: 400));
       await tester.pump();
 
       expect(find.text('1'), findsOneWidget);
+      expect(find.text('UNTAGGED ×1'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

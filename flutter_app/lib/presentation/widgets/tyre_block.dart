@@ -32,11 +32,15 @@ class TyreBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isLoaded = loaded ?? tyre.isLoaded;
+    // The SLIP number is the headline — NEVER the uid (Sir Kiddow,
+    // 2026-12-17). Fallbacks: serial → size → '?'.
     final headline = tyre.slipNumber != null
         ? '${tyre.slipNumber}'
-        : (tyre.size != null && tyre.size!.isNotEmpty
-            ? tyre.size!
-            : (tyre.serial ?? '?'));
+        : (tyre.serial != null && tyre.serial!.isNotEmpty
+            ? tyre.serial!
+            : (tyre.size != null && tyre.size!.isNotEmpty
+                ? tyre.size!
+                : '?'));
     final sub = [
       if (tyre.size != null && tyre.size!.isNotEmpty) tyre.size!,
       if (tyre.pattern != null && tyre.pattern!.isNotEmpty) tyre.pattern!,

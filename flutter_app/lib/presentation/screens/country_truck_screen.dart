@@ -557,19 +557,23 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
         uid: uid,
         registration: sheet.reg,
         personnelId: operatorId,
-        documentNo: null,
+        documentNo: 'MANUAL',
         screen: 'country_manual',
       );
-    } on ScanCommitException {
+    } on ScanCommitException catch (e) {
       ScanSounds.error();
       AppHaptics.error();
-      _showBanner('Connection failed — try again', false);
+      _showBanner(
+        e.message.length > 90
+            ? 'MANUAL — ${e.message.substring(0, 90)}…'
+            : 'MANUAL — ${e.message}',
+        false,
+      );
       return;
     }
 
     switch (result) {
       case ScanCommitSuccess():
-      case ScanCommitDuplicate():
         setState(() {
           sheet.manualSlips.add(
             tyre!.copyWith(loaded: 1, previousReg: sheet.reg),
@@ -585,6 +589,15 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
           true,
         );
         _touch();
+      // MANUAL works exactly like SCRAPS (Sir Kiddow, 2026-12-17).
+      case ScanCommitDuplicate(:final name, :final scanTime):
+        ScanSounds.error();
+        AppHaptics.error();
+        _showBanner(
+          'Previously loaded by ${name ?? 'someone'}'
+          '${scanTime != null ? ' on $scanTime' : ''}',
+          false,
+        );
       case ScanCommitRejected():
         ScanSounds.error();
         AppHaptics.error();
@@ -755,7 +768,7 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
         uid: slip.uid!,
         registration: _sheet?.reg ?? '',
         personnelId: operatorId,
-        documentNo: null,
+        documentNo: 'MANUAL',
         loaded: 0,
         screen: 'country_manual',
       );

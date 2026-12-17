@@ -17,12 +17,19 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
 
-  group('live scan dry-runs', () {
-    late LoadingSheetTrip trip;
-    late SlipTyre customerTyre;
-    late int operatorId;
+  // LIVE suite — only armed explicitly (the backend can shift under us;
+  // the canary is the early-warning, not the default test run).
+  const _live = bool.fromEnvironment('LIVE_DRYRUN');
 
-    setUpAll(() async {
+  group(
+    'live scan dry-runs',
+    skip: !_live ? 'live dry-runs need the LIVE_DRYRUN dart-define' : false,
+    () {
+      late LoadingSheetTrip trip;
+      late SlipTyre customerTyre;
+      late int operatorId;
+
+      setUpAll(() async {
       // 1. Real manifest.
       final token = await AwsAutoLoginService.login();
       expect(token, isNotNull);
