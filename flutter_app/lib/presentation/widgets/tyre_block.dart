@@ -16,12 +16,17 @@ class TyreBlock extends StatelessWidget {
     super.key,
     required this.tyre,
     this.onTap,
+    this.onLongPress,
     this.loaded,
     this.trailing,
   });
 
   final SlipTyre tyre;
   final VoidCallback? onTap;
+
+  /// The tyre's full story — the same long-press everywhere (Sir
+  /// Kiddow, 2026-12-17: the unification).
+  final VoidCallback? onLongPress;
 
   /// Overrides the loaded marker (defaults to the tyre's own flag).
   final bool? loaded;
@@ -60,11 +65,13 @@ class TyreBlock extends StatelessWidget {
               : AppColors.dynamicBorder(context),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 2),
+            padding: const EdgeInsets.only(top: 0),
             child: Icon(
               isLoaded
                   ? Icons.check_circle_rounded
@@ -142,10 +149,16 @@ class TyreBlock extends StatelessWidget {
             trailing!,
           ],
         ],
+        ),
       ),
     );
-    if (onTap == null) return block;
-    return GestureDetector(onTap: onTap, child: block);
+    if (onTap == null && onLongPress == null) return block;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: block,
+    );
   }
 
   Widget _flagChip(BuildContext context, String label, Color color) {

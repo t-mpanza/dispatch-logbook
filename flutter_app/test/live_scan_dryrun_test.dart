@@ -19,11 +19,11 @@ void main() {
 
   // LIVE suite — only armed explicitly (the backend can shift under us;
   // the canary is the early-warning, not the default test run).
-  const _live = bool.fromEnvironment('LIVE_DRYRUN');
+  const liveFlag = bool.fromEnvironment('LIVE_DRYRUN');
 
   group(
     'live scan dry-runs',
-    skip: !_live ? 'live dry-runs need the LIVE_DRYRUN dart-define' : false,
+    skip: !liveFlag ? 'live dry-runs need the LIVE_DRYRUN dart-define' : false,
     () {
       late LoadingSheetTrip trip;
       late SlipTyre customerTyre;

@@ -8,7 +8,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:dispatch_diary/core/utils/scan_sounds.dart';
 import 'package:dispatch_diary/data/models/entry.dart';
 import 'package:dispatch_diary/data/models/loading_sheet_trip.dart';
-import 'package:dispatch_diary/data/models/trip.dart';
 import 'package:dispatch_diary/data/repositories/entry_repository.dart';
 import 'package:dispatch_diary/data/repositories/settings_repository.dart';
 import 'package:dispatch_diary/data/services/database_service.dart';
