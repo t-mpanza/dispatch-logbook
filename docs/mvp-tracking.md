@@ -127,6 +127,11 @@ Format (append-only, newest at top):
 - Next: what the following session starts with
 ```
 
+### S-041 · 2026-12-18 · main agent · nightly — UI overhaul PHASE B: country onto the kit
+- Did (Sir Kiddow: "Do this on a nightly build. Don't push it to main."): PHASE B on the NIGHTLY line only — the country truck's hand-rolled status strip + banner are gone, replaced by the shared ScanDeck (arm state, live tally, banner slot — the class deleted, zero string changes); the country home adopts the glance-scale (AppType) on the stats strip and section eyebrows; the country truck adopts AppType on NOW LOADING, SHEET COMPLETE and the MANUAL title. No flow changes, no test churn.
+- Evidence: 290 default tests green; analyze clean. main untouched (still v4.4.1); nightly one more commit ahead.
+- Next: Phase C — truck/trucks/day onto the deck + blocks v2 (nightly).
+
 ### S-040 · 2026-12-17 · main agent · nightly — UI overhaul PHASE A: the foundation
 - Did (Sir Kiddow: "plan on it. hard and deep" + "make the decisions on your own" — decisions locked: glass/dark spine + sunlight layer, tuned glance-scale typography, order B→C→E→D→F→G, motion on with reduce-motion respected): PHASE A shipped on the NIGHTLY line only — (1) TOKENS: AppType (glance-tuned scale: display/heading/title/body/caption/mono/eyebrow), AppMotion (fast/base/emphasis + zero under reduce-motion), AppElevation (per-profile borders/shadows — crisp in sunlight), AppHitTarget (the 48dp law). (2) KIT v2: ScanDeck (THE scanner cockpit — arm state, live tally, banner, manual-slip slot), DayStrip (morning strip: trucks/fraction/LEFT/vs-yesterday/next truck), CountBubble (dock badge primitive), showConfirmSheet (the one confirm shape with caution tone), SheetConsole (per-trip progress rows — the Sheet tab's mirror). (3) TyreBlock v2: 48dp min-height + opaque hit area + the onLongPress contract (the tyre story everywhere). ZERO screen changes — all 281 pre-existing tests stayed green untouched.
 - Evidence: 290 default tests green (+9 new phase-A contract tests: 3 profiles, 390×844 no-overflow, ScanDeck states, ConfirmSheet flow, console rows); analyze clean.

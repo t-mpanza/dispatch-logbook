@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_type.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/id_generator.dart';
@@ -649,12 +650,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
                   const SizedBox(height: 12),
                   Text(
                     'TRUCKS · ${_trucks.length}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.2,
-                      color: AppColors.dynamicTextMuted(context),
-                    ),
+                    style: AppType.eyebrow(context),
                   ),
                   const SizedBox(height: 6),
                   if (_trucks.isEmpty)
@@ -694,12 +690,7 @@ class _CountryLoadsScreenState extends State<CountryLoadsScreen> {
         children: [
           Text(
             'PRELOAD INVS',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.2,
-              color: AppColors.dynamicTextMuted(context),
-            ),
+            style: AppType.eyebrow(context),
           ),
           const SizedBox(height: 6),
           TextField(
@@ -929,11 +920,7 @@ class _StatsStrip extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 '$trucks TRUCKS',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.8,
-                ),
+                style: AppType.title(context).copyWith(letterSpacing: 0.8),
               ),
               const Spacer(),
               if (done && total > 0)

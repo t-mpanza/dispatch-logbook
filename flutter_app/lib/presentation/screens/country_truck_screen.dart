@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_type.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/scan_sounds.dart';
 import '../../data/models/entry.dart';
@@ -20,7 +21,7 @@ import '../../dispatch/hardware/nfc_scan_service.dart';
 import '../../dispatch/ibt_scan_api.dart';
 import '../../dispatch/models/slip_tyre.dart';
 import '../widgets/tyre_block.dart';
-import '../widgets/ui_kit.dart';
+import '../widgets/scan_deck.dart';
 import '../country_legacy_migration.dart';
 
 /// ONE country truck's sheet — REG == TRUCK (Sir Kiddow, 2026-12-08).
@@ -652,13 +653,9 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                     : AppColors.warningStrong(context),
               ),
               const SizedBox(width: 6),
-              const Text(
+              Text(
                 'MANUAL',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.2,
-                ),
+                style: AppType.title(context).copyWith(letterSpacing: 1.2),
               ),
               const Spacer(),
               Text(
@@ -1143,13 +1140,16 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                _ScanStatusBar(
+                // THE scanner cockpit — the one deck (Phase B,
+                // Sir Kiddow 2026-12-18).
+                ScanDeck(
                   armed: _scanArmed,
+                  busy: _scanBusy,
                   loaded: loaded,
                   total: total,
+                  banner: _banner,
+                  bannerOk: _bannerOk,
                 ),
-                if (_banner != null)
-                  BannerStrip(message: _banner!, ok: _bannerOk),
                 Expanded(
                   child: sheet == null
                       ? const SizedBox.shrink()
@@ -1329,13 +1329,9 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: allDone
-                ? const Text(
+                ? Text(
                     'SHEET COMPLETE',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.2,
-                    ),
+                    style: AppType.title(context).copyWith(letterSpacing: 1.2),
                   )
                 : active == null
                     ? Text(
@@ -1351,18 +1347,14 @@ class _CountryTruckScreenState extends State<CountryTruckScreen> {
                         children: [
                           Text(
                             'NOW LOADING — ${active.markNumber ?? ''} ${active.customerName}',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
-                            ),
+                            style: AppType.title(context),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
                             '${active.loadedTyres}/${active.totalTyres} done'
                             ' · ${active.remainingTyres} left',
-                            style: TextStyle(
-                              fontSize: 11,
+                            style: AppType.caption(context).copyWith(
                               fontWeight: FontWeight.w800,
                               color: active.remainingTyres > 0
                                   ? AppColors.warningStrong(context)
@@ -1874,86 +1866,6 @@ class _CountryRowCard extends StatelessWidget {
               ? AppColors.dynamicTextSecondary(context)
               : AppColors.dynamicBorder(context),
         ),
-      ),
-    );
-  }
-}
-
-class _ScanStatusBar extends StatelessWidget {
-  const _ScanStatusBar({
-    required this.armed,
-    required this.loaded,
-    required this.total,
-  });
-
-  final bool armed;
-  final int loaded;
-  final int total;
-
-  @override
-  Widget build(BuildContext context) {
-    final left = total - loaded;
-    final done = total > 0 && left <= 0;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: AppColors.dynamicSurfaceSunk(context),
-      child: Row(
-        children: [
-          Icon(
-            Icons.nfc_rounded,
-            size: 16,
-            color: armed
-                ? AppColors.successStrong(context)
-                : AppColors.dynamicTextMuted(context),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            armed ? 'SCAN READY' : 'NFC OFF',
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1,
-              color: armed
-                  ? AppColors.successStrong(context)
-                  : AppColors.dynamicTextMuted(context),
-            ),
-          ),
-          const Spacer(),
-          if (total > 0) ...[
-            Text(
-              '$loaded/$total',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                fontFamily: 'monospace',
-                color: done
-                    ? AppColors.successStrong(context)
-                    : AppColors.dynamicTextPrimary(context),
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              done ? 'ALL DONE' : '$left LEFT',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.6,
-                color: done
-                    ? AppColors.successStrong(context)
-                    : AppColors.warningStrong(context),
-              ),
-            ),
-          ] else
-            Text(
-              'NO SHEET YET',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w900,
-                fontFamily: 'monospace',
-                color: AppColors.dynamicTextPrimary(context),
-              ),
-            ),
-        ],
       ),
     );
   }
